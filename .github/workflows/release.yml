@@ -1,0 +1,105 @@
+# Publishes a release when a v<version> tag is pushed: builds and tries the Linux packages and
+# the Flatpak for x86-64 and 64-bit ARM, creates the GitHub release with all of them and its
+# notes from CHANGELOG.md, then has Kombuchelada/packages rebuild its repositories.
+# docs/RELEASING.md lists the steps.
+#
+# Run by hand (workflow_dispatch) it is a dry run: it builds everything, shows the release notes
+# in the run's summary, and publishes nothing.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    # Explicit, so steps run with -eo pipefail.
+    shell: bash
+
+env:
+  DRY_RUN: ${{ github.event_name != 'push' }}
+  TAG: ${{ github.ref_name }}
+
+jobs:
+  prepare:
+    name: Check the version and the notes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check the tag matches the version, which has notes
+        run: |
+          version="$(scripts/version)"
+          if [[ "$DRY_RUN" != true && "$TAG" != "v$version" ]]; then
+            echo "::error title=Tag doesn't match the version::Pushed tag $TAG, but Cargo.toml has version $version, so the tag must be v$version"
+            exit 1
+          fi
+          scripts/release-notes.sh "$version" > /dev/null
+
+  packages:
+    name: Packages (${{ matrix.machine }})
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - machine: x86_64
+            runner: ubuntu-24.04
+          - machine: aarch64
+            runner: ubuntu-24.04-arm
+    uses: ./.github/workflows/packages.yml
+    with:
+      runner: ${{ matrix.runner }}
+      artifact: release-${{ matrix.machine }}
+
+  publish:
+    name: ${{ github.event_name == 'push' && 'Publish the release' || 'Dry run (release notes only)' }}
+    needs: packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: artifacts
+      - name: Write the release notes
+        run: |
+          mkdir assets
+          find artifacts -type f -exec mv -t assets {} +
+          ls -l assets
+          scripts/release-notes.sh "$(scripts/version)" assets/* | tee -a "$GITHUB_STEP_SUMMARY" > "$RUNNER_TEMP/notes.md"
+      - name: Publish the GitHub release
+        if: env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Klatch ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md"
+      # The repositories are built from the releases' files, so this comes last.
+      - name: Have Kombuchelada/packages rebuild its repositories
+        if: env.DRY_RUN != 'true'
+        env:
+          # A fine-grained token with Actions (read and write) on Kombuchelada/packages.
+          GH_TOKEN: ${{ secrets.PACKAGES_REPO_TOKEN }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::warning title=Packages not rebuilt::There is no PACKAGES_REPO_TOKEN secret. Run: gh workflow run publish.yml --repo Kombuchelada/packages"
+            exit 0
+          fi
+          gh workflow run publish.yml --repo Kombuchelada/packages

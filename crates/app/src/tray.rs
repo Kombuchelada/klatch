@@ -1,6 +1,6 @@
 //! The icon in the system tray. It is what makes closing the window different from quitting.
 
-use kbubbles_core::engine::UiEvent;
+use klatch_core::engine::UiEvent;
 use ksni::{Error, Handle, MenuItem, ToolTip, Tray, TrayMethods, menu::StandardItem};
 use tokio::sync::watch;
 
@@ -13,25 +13,25 @@ struct Icon {
 
 impl Tray for Icon {
     fn id(&self) -> String {
-        "io.github.kbubbles".into()
+        "io.github.kombuchelada.klatch".into()
     }
 
     fn title(&self) -> String {
-        "KBubbles".into()
+        "Klatch".into()
     }
 
     fn icon_name(&self) -> String {
         // The dot is a shape of its own, so it doesn't depend on telling colours apart.
         if self.unread > 0 {
-            "io.github.kbubbles-unread".into()
+            "io.github.kombuchelada.klatch-unread".into()
         } else {
-            "io.github.kbubbles".into()
+            "io.github.kombuchelada.klatch".into()
         }
     }
 
     fn tool_tip(&self) -> ToolTip {
         ToolTip {
-            title: "KBubbles".into(),
+            title: "Klatch".into(),
             description: match self.unread {
                 0 => "No unread messages".into(),
                 1 => "1 unread chat".into(),
@@ -48,7 +48,7 @@ impl Tray for Icon {
     fn menu(&self) -> Vec<MenuItem<Self>> {
         vec![
             StandardItem {
-                label: "Open KBubbles".into(),
+                label: "Open Klatch".into(),
                 activate: Box::new(|_, token| {
                     hub::tell(Desktop::Show(token.unwrap_or_default()));
                 }),
@@ -89,7 +89,9 @@ pub fn unread() -> watch::Receiver<usize> {
 
 /// Shows the icon until the app quits.
 pub async fn run(mut unread: watch::Receiver<usize>) {
-    let icon = |unread| Icon { unread };
+    // Inside Flatpak only the app's own name may be claimed, and the tray manages without one.
+    let sandboxed = std::path::Path::new("/.flatpak-info").exists();
+    let icon = |unread| Icon { unread }.disable_dbus_name(sandboxed);
     let now = *unread.borrow_and_update();
     let handle: Handle<Icon> = match icon(now).spawn().await {
         Ok(handle) => {

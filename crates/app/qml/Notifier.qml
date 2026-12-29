@@ -1,6 +1,6 @@
 import QtQuick
 import org.kde.notification
-import io.github.kbubbles
+import io.github.kombuchelada.klatch
 
 /// Shows at most one notification per chat: the newest message replaces the one before it.
 QtObject {
@@ -47,9 +47,9 @@ QtObject {
 
             required property string chat
 
-            componentName: "kbubbles"
+            componentName: "klatch"
             eventId: "message"
-            iconName: "io.github.kbubbles"
+            iconName: "io.github.kombuchelada.klatch"
             defaultAction: NotificationAction {
                 label: "Open"
                 onActivated: root.opened(notification.chat, notification.xdgActivationToken)

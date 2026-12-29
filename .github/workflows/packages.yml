@@ -1,0 +1,41 @@
+# Builds every kind of Linux package for one architecture and tries each one. CI and the
+# release workflow both call this, so a release is built the way CI tested it.
+name: Packages
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        required: true
+        type: string
+      artifact:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and try
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build the .deb, the .rpm and the Arch package
+        run: scripts/linux-packages.sh
+      - name: Install each in a clean container and sign in to the demo server
+        run: scripts/linux-packages-check.sh
+      - name: Build the Flatpak
+        run: scripts/flatpak.sh
+      - name: Install it and sign in to the demo server
+        run: scripts/flatpak-check.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.artifact }}
+          path: |
+            build/linux-packages/klatch*
+            build/flatpak/*.flatpak
+          if-no-files-found: error

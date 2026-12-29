@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Klatch: iMessage on KDE Plasma, through your own BlueBubbles server</title>
+    <meta name="description" content="A native Linux app for iMessage, made for KDE Plasma. It connects to the BlueBubbles server on your own Mac, and nothing else. Free and open source.">
+    <link rel="canonical" href="https://kombuchelada.github.io/klatch/">
+    <!-- Proves to Google Search Console that this page is ours. The tag is public. -->
+    <meta name="google-site-verification" content="_PmmNc41ARcmGVZH0aWEA60qBJsb4xdjv81ldxf_urc">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#e7eaee" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#131619" media="(prefers-color-scheme: dark)">
+    <link rel="icon" type="image/svg+xml" href="images/icon.svg">
+    <link rel="preload" href="kit/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="kit/kombuchelada.css">
+    <link rel="stylesheet" href="site.css">
+
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Klatch">
+    <meta property="og:title" content="Klatch: iMessage on KDE Plasma, through your own BlueBubbles server">
+    <meta property="og:description" content="A native Linux app for iMessage, made for KDE Plasma. It connects to the BlueBubbles server on your own Mac, and nothing else. Free and open source.">
+    <meta property="og:url" content="https://kombuchelada.github.io/klatch/">
+    <meta property="og:image" content="https://kombuchelada.github.io/klatch/images/social-preview.png">
+    <meta property="og:image:width" content="1280">
+    <meta property="og:image:height" content="640">
+    <meta property="og:image:alt" content="Klatch's app icon and its window on KDE Plasma, with the line: iMessage on KDE Plasma">
+    <meta name="twitter:card" content="summary_large_image">
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Klatch",
+        "description": "A native Linux app for iMessage, made for KDE Plasma. It connects to the BlueBubbles server on your own Mac, and nothing else. Free and open source.",
+        "url": "https://kombuchelada.github.io/klatch/",
+        "applicationCategory": "CommunicationApplication",
+        "operatingSystem": "Linux",
+        "downloadUrl": "https://github.com/Kombuchelada/klatch/releases/latest",
+        "image": "https://kombuchelada.github.io/klatch/images/social-preview.png",
+        "screenshot": ["https://kombuchelada.github.io/klatch/images/conversation-light.png", "https://kombuchelada.github.io/klatch/images/group-dark.png", "https://kombuchelada.github.io/klatch/images/search-light.png"],
+        "license": "https://opensource.org/licenses/MIT",
+        "isAccessibleForFree": true,
+        "sameAs": "https://github.com/Kombuchelada/klatch",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+      }
+    </script>
+  </head>
+  <body>
+    <a class="k-skip" href="#main">Skip to content</a>
+
+    <header class="k-family"><div class="k-wrap"><a class="k-mark" href="https://kombuchelada.github.io/">Kombuchelada</a>
+      <nav aria-label="Kombuchelada"><a class="k-hide-m" href="https://kombuchelada.github.io/#projects">All projects</a><a href="https://kombuchelada.github.io/#help">Get help</a><a href="https://ko-fi.com/captain_dan">Support on Ko-fi</a></nav></div></header>
+    <header class="k-pbar"><div class="k-wrap"><a class="k-pname" href="./"><img class="icon" src="images/icon.svg" width="38" height="38" alt="">Klatch</a>
+      <nav aria-label="Sections"><a href="#features">What it does</a><a href="#install">Install</a><a href="#status">Status</a><a href="#faq">Questions</a><a href="privacy/">Privacy</a><a href="https://github.com/Kombuchelada/klatch">GitHub</a></nav></div></header>
+
+    <main id="main" class="k-wrap">
+      <section class="k-hero">
+        <div>
+          <h1>iMessage on KDE Plasma, through your own BlueBubbles server</h1>
+          <p class="k-lede">
+            BlueBubbles is a server you run on a Mac that passes its messages on to your other
+            devices. Klatch is a Linux client for it that looks and behaves like the rest of your
+            desktop. A <i>klatch</i> is what you have over coffee: an informal chat.
+          </p>
+          <div class="k-actions">
+            <a class="k-btn k-primary" href="#install">Install Klatch<small>apt, dnf, pacman or Flatpak</small></a>
+            <a class="k-btn" href="https://github.com/Kombuchelada/klatch">View on GitHub</a>
+          </div>
+          <p class="k-fine">Free and open source (MIT) · Klatch is new, and <a href="#status">not everything has been checked yet</a></p>
+        </div>
+        <aside class="k-plate" aria-label="Klatch at a glance">
+          <i class="k-rivet tl"></i><i class="k-rivet tr"></i><i class="k-rivet bl"></i><i class="k-rivet br"></i>
+          <div class="k-plate-head"><img class="icon" src="images/icon.svg" width="64" height="64" alt=""><div><div class="k-n">Klatch</div><div class="k-by">Made by Kombuchelada</div></div></div>
+          <dl class="k-specs">
+            <div><dt>Runs on</dt><dd>Debian 13, Ubuntu 26.04, Fedora, Arch, or anything with Flatpak</dd></div>
+            <div><dt>Needs</dt><dd>A Mac that runs BlueBubbles Server</dd></div>
+            <div><dt>Install</dt><dd>apt, dnf, pacman or Flatpak</dd></div>
+            <div><dt>Connects to</dt><dd>Your server, and nothing else</dd></div>
+            <div><dt>Built with</dt><dd>Kirigami and Rust</dd></div>
+            <div><dt>License</dt><dd>MIT</dd></div>
+          </dl>
+        </aside>
+      </section>
+
+      <figure class="k-visual k-tight">
+            <picture>
+              <source srcset="images/conversation-dark.png" media="(prefers-color-scheme: dark)">
+              <img src="images/conversation-light.png" width="1300" height="860" alt="Klatch's window in Plasma's Breeze style: a list of chats on the left, and a conversation with a photo, a reaction, a reply and an unsent draft on the right">
+            </picture>
+        <figcaption>A conversation, in Plasma's Breeze style. The people and messages in these pictures are invented.</figcaption>
+      </figure>
+
+      <section class="k-sec" aria-labelledby="features">
+        <h2 id="features">What it does</h2>
+        <ul class="k-cells" style="--cols: 3; --cols-m: 1">
+          <li><h3>Fits in</h3><p>Your colors, fonts, icons and dark mode, a tray icon, and Plasma's own notifications and wallet.</p></li>
+          <li><h3>Finds everything</h3><p>Search goes through every message you have, not only the recent ones, and opens the conversation at the one you pick.</p></li>
+          <li><h3>Select text like anywhere else</h3><p>Drag over a message. Right-click to copy, forward, bookmark, see its details or delete it, one at a time or several at once.</p></li>
+          <li><h3>Strangers stay out of the way</h3><p>People you know, unknown senders and spam each have a list of their own. Only people you know cause notifications, which you can answer on the spot.</p></li>
+          <li><h3>Never sends twice</h3><p>If the server doesn't say whether a message went out, Klatch says so and leaves the choice to you.</p></li>
+          <li><h3>Usable without telling colors apart</h3><p>Unread is bold with a count, a failed message says so in words, and the tray icon gains a dot.</p></li>
+        </ul>
+        <div class="k-split shots">
+          <figure>
+            <picture>
+              <source srcset="images/search-dark.png" media="(prefers-color-scheme: dark)">
+              <img src="images/search-light.png" width="1300" height="860" loading="lazy" alt="Results for the word lake, from chats and from messages, with the word in bold">
+            </picture>
+            <figcaption>Search every message.</figcaption>
+          </figure>
+          <figure>
+            <picture>
+              <source srcset="images/group-dark.png" media="(prefers-color-scheme: dark)">
+              <img src="images/group-light.png" width="1300" height="860" loading="lazy" alt="A group conversation: every sender has a name and an avatar, and a message that wasn't delivered offers Send again">
+            </picture>
+            <figcaption>A group, with every sender named.</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="k-sec" aria-labelledby="install">
+        <h2 id="install">Install</h2>
+        <p>
+          You need a Mac that runs <a href="https://bluebubbles.app/install/">BlueBubbles Server</a>.
+          Klatch asks for the server's address and password when it starts. Add the
+          <a href="https://kombuchelada.github.io/packages/">Kombuchelada package repository</a> for
+          your distribution once, then install <code>klatch</code>. It updates with the rest of your
+          system.
+        </p>
+
+        <h3 id="apt">Debian 13, Ubuntu 26.04, Linux Mint 27, and later</h3>
+        <pre><code>sudo install -d -m 0755 /etc/apt/keyrings
+sudo curl -fsSL -o /etc/apt/keyrings/kombuchelada.asc https://kombuchelada.github.io/packages/key.asc
+echo "deb [signed-by=/etc/apt/keyrings/kombuchelada.asc] https://kombuchelada.github.io/packages/apt stable main" | sudo tee /etc/apt/sources.list.d/kombuchelada.list
+sudo apt update
+sudo apt install klatch</code></pre>
+
+        <h3 id="dnf">Fedora</h3>
+        <pre><code>sudo curl -fsSL -o /etc/yum.repos.d/kombuchelada.repo https://kombuchelada.github.io/packages/rpm/kombuchelada.repo
+sudo dnf install klatch</code></pre>
+
+        <h3 id="pacman">Arch Linux</h3>
+        <pre><code>curl -fsSL https://kombuchelada.github.io/packages/key.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key A268521A4870053F4D8B494E7D226F0F9384A49D
+printf '\n[kombuchelada]\nServer = https://kombuchelada.github.io/packages/arch/$arch\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Sy klatch</code></pre>
+
+        <h3 id="flatpak">Everything else, with Flatpak</h3>
+        <pre><code>flatpak install https://kombuchelada.github.io/packages/flatpak/klatch.flatpakref</code></pre>
+
+        <p>
+          All of them are signed with the key
+          <code>A268 521A 4870 053F 4D8B  494E 7D22 6F0F 9384 A49D</code>. Each
+          <a href="https://github.com/Kombuchelada/klatch/releases">release</a> also has the files to
+          download, for x86-64 and 64-bit ARM.
+        </p>
+      </section>
+
+      <section class="k-sec" aria-labelledby="status">
+        <h2 id="status">Status</h2>
+        <p>Klatch is new. How far each part has been checked:</p>
+        <table>
+          <thead><tr><th scope="col">Part</th><th scope="col">How far it has been checked</th></tr></thead>
+          <tbody>
+            <tr><td>Reading, searching and live messages</td><td>Used with a real server (BlueBubbles 1.9.12 on macOS 27).</td></tr>
+            <tr><td>Sending</td><td>Tested against a stand-in server. <strong>A first message to somebody new hasn't been tried through a real one.</strong></td></tr>
+            <tr><td>Debian 13, Ubuntu 26.04, Fedora, Arch</td><td>Every build is installed on each, and signs in to the stand-in server.</td></tr>
+            <tr><td>Plasma 6 on Wayland</td><td>Where it's developed.</td></tr>
+            <tr><td>Flatpak</td><td>Signs in and syncs from its sandbox. <strong>Its tray icon, notifications and saved password haven't been tried on a real desktop.</strong></td></tr>
+            <tr><td>64-bit ARM, and desktops other than Plasma</td><td><strong>Nobody has used it there yet.</strong></td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="k-sec" aria-labelledby="faq">
+        <h2 id="faq">Questions</h2>
+        <div class="k-faq">
+          <details open><summary>Can I use it without a Mac?</summary><p>No. The messages come from a Mac of yours that is signed in to iMessage and runs BlueBubbles Server.</p></details>
+          <details><summary>Which features of iMessage are missing?</summary><p>Those that need BlueBubbles' Private API, for which macOS has to be modified: sending reactions, replies and edits, unsending, showing when somebody types, starting a group, and marking messages as read on your Apple devices. Reactions, replies and edits by others are shown.</p></details>
+          <details><summary>Does it work outside KDE?</summary><p>It should, with Plasma's look, but nobody has tried yet. If you do, <a href="https://github.com/Kombuchelada/kombuchelada.github.io/discussions">say how it went</a>.</p></details>
+          <details><summary>Where does it keep my messages?</summary><p>On your computer, in a folder only you can read. The <a href="privacy/">privacy page</a> says where.</p></details>
+          <details><summary>Is it safe to reach my server over the internet?</summary><p>Use HTTPS or a private network such as Tailscale. The server's interface takes the password in the address of every request.</p></details>
+          <details><summary>Can I try it without a server?</summary><p>Yes, from the <a href="https://github.com/Kombuchelada/klatch">source code</a>: <code>scripts/demo</code> runs it with invented conversations.</p></details>
+        </div>
+      </section>
+    </main>
+
+    <footer class="k-foot"><div class="k-wrap">
+      <div><strong>Kombuchelada</strong><br>Klatch is one of a dozen small, free tools.</div>
+      <div class="k-links"><a href="https://github.com/Kombuchelada/kombuchelada.github.io/discussions">Ask a question</a><a href="https://github.com/Kombuchelada/klatch/issues/new/choose">Report a bug</a><a href="https://ko-fi.com/captain_dan">Support on Ko-fi</a><a href="https://kombuchelada.github.io/">All projects</a></div>
+      <div class="k-notes">
+        <p>Free and open source, released under the <a href="https://github.com/Kombuchelada/klatch/blob/main/LICENSE">MIT License</a>. <a href="privacy/">Privacy</a>.</p>
+        <p>Klatch is an independent project. It is not affiliated with, endorsed by or supported by BlueBubbles, KDE or Apple. iMessage and macOS are trademarks of Apple Inc. The names are used here only to say what Klatch works with.</p>
+        <p>Visits to this website are counted anonymously with <a href="https://www.cloudflare.com/web-analytics/">Cloudflare Web Analytics</a>, without cookies.</p>
+      </div>
+    </div></footer>
+    <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "db69011cd27e475a91346038a0aadecf"}'></script><!-- End Cloudflare Web Analytics -->
+  </body>
+</html>

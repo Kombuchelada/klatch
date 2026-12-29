@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Privacy: what Klatch keeps, and where</title>
+    <meta name="description" content="What Klatch keeps on your computer, where, and what it connects to: your own BlueBubbles server and nothing else.">
+    <link rel="canonical" href="https://kombuchelada.github.io/klatch/privacy/">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#e7eaee" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#131619" media="(prefers-color-scheme: dark)">
+    <link rel="icon" type="image/svg+xml" href="../images/icon.svg">
+    <link rel="preload" href="../kit/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="../kit/kombuchelada.css">
+    <link rel="stylesheet" href="../site.css">
+
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Klatch">
+    <meta property="og:title" content="Privacy: what Klatch keeps, and where">
+    <meta property="og:description" content="What Klatch keeps on your computer, where, and what it connects to: your own BlueBubbles server and nothing else.">
+    <meta property="og:url" content="https://kombuchelada.github.io/klatch/privacy/">
+    <meta property="og:image" content="https://kombuchelada.github.io/klatch/images/social-preview.png">
+    <meta property="og:image:width" content="1280">
+    <meta property="og:image:height" content="640">
+    <meta property="og:image:alt" content="Klatch's app icon and its window on KDE Plasma, with the line: iMessage on KDE Plasma">
+    <meta name="twitter:card" content="summary_large_image">
+  </head>
+  <body>
+    <a class="k-skip" href="#main">Skip to content</a>
+
+    <header class="k-family"><div class="k-wrap"><a class="k-mark" href="https://kombuchelada.github.io/">Kombuchelada</a>
+      <nav aria-label="Kombuchelada"><a class="k-hide-m" href="https://kombuchelada.github.io/#projects">All projects</a><a href="https://kombuchelada.github.io/#help">Get help</a><a href="https://ko-fi.com/captain_dan">Support on Ko-fi</a></nav></div></header>
+    <header class="k-pbar"><div class="k-wrap"><a class="k-pname" href="../"><img class="icon" src="../images/icon.svg" width="38" height="38" alt="">Klatch</a>
+      <nav aria-label="Sections"><a href="../#features">What it does</a><a href="../#install">Install</a><a href="../#status">Status</a><a href="../#faq">Questions</a><a href="./" aria-current="page">Privacy</a><a href="https://github.com/Kombuchelada/klatch">GitHub</a></nav></div></header>
+
+    <main id="main" class="k-wrap k-prose">
+      <h1>Privacy</h1>
+      <p><strong>Klatch sends nothing to its maker, or to anybody else but the server you give it.</strong>
+        There is no account, no telemetry, no crash report and no update check.</p>
+
+      <h2 id="connects">What it connects to</h2>
+      <p>The address of the BlueBubbles server you type in when you sign in. That server is yours, and
+        passes your messages on to Apple's Messages on your Mac. Klatch opens a link in a message only
+        when you click it, in your browser, and loads no previews.</p>
+
+      <h2 id="keeps">What it keeps, and where</h2>
+      <table>
+        <thead><tr><th scope="col">What</th><th scope="col">Where</th></tr></thead>
+        <tbody>
+          <tr><td>Messages, contacts, drafts and bookmarks</td><td><code>~/.local/share/klatch</code></td></tr>
+          <tr><td>Photos and files from messages</td><td><code>~/.cache/klatch</code></td></tr>
+          <tr><td>The server's address</td><td><code>~/.config/klatch</code></td></tr>
+          <tr><td>The server's password</td><td>The system's wallet, such as KWallet</td></tr>
+        </tbody>
+      </table>
+      <p>Only your user account can read these folders. The messages in them are not encrypted, so
+        they are as safe as the disk they are on. As a Flatpak, Klatch keeps all of it under
+        <code>~/.var/app/io.github.kombuchelada.klatch</code>.</p>
+
+      <h2 id="remove">Removing it</h2>
+      <p>Uninstalling Klatch leaves these folders alone. Delete them to remove your messages from the
+        computer, and Klatch's entry from the wallet. Nothing changes on your Mac or your phone.</p>
+
+      <h2 id="website">This website</h2>
+      <p>Visits are counted anonymously with
+        <a href="https://www.cloudflare.com/web-analytics/">Cloudflare Web Analytics</a>, without
+        cookies.</p>
+    </main>
+
+    <footer class="k-foot"><div class="k-wrap">
+      <div><strong>Kombuchelada</strong><br>Klatch is one of a dozen small, free tools.</div>
+      <div class="k-links"><a href="https://github.com/Kombuchelada/kombuchelada.github.io/discussions">Ask a question</a><a href="https://github.com/Kombuchelada/klatch/issues/new/choose">Report a bug</a><a href="https://ko-fi.com/captain_dan">Support on Ko-fi</a><a href="https://kombuchelada.github.io/">All projects</a></div>
+      <div class="k-notes">
+        <p>Free and open source, released under the <a href="https://github.com/Kombuchelada/klatch/blob/main/LICENSE">MIT License</a>. <a href="./">Privacy</a>.</p>
+        <p>Klatch is an independent project. It is not affiliated with, endorsed by or supported by BlueBubbles, KDE or Apple. iMessage and macOS are trademarks of Apple Inc. The names are used here only to say what Klatch works with.</p>
+        <p>Visits to this website are counted anonymously with <a href="https://www.cloudflare.com/web-analytics/">Cloudflare Web Analytics</a>, without cookies.</p>
+      </div>
+    </div></footer>
+    <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "db69011cd27e475a91346038a0aadecf"}'></script><!-- End Cloudflare Web Analytics -->
+  </body>
+</html>

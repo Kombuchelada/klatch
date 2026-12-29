@@ -288,7 +288,7 @@ pub fn hit_row(hit: &Hit, chat: &StoredChat, contacts: &Contacts) -> ChatRow {
         String::new()
     };
     let words: Vec<&str> = clean(&hit.excerpt).split_whitespace().collect();
-    let line = who + &words.join(" ");
+    let line = who + &around_match(&words);
     let mut html = String::new();
     escape(&line, &mut html);
     ChatRow {
@@ -300,6 +300,19 @@ pub fn hit_row(hit: &Hit, chat: &StoredChat, contacts: &Contacts) -> ChatRow {
         unread: 0,
         ..chat_row(chat, contacts)
     }
+}
+
+/// Leaves out what comes long before the first match, which has to fit in the narrow list.
+fn around_match(words: &[&str]) -> String {
+    let first = words.iter().position(|w| w.contains(MATCH_START));
+    let mut start = first.unwrap_or(0);
+    let mut room = 16;
+    while start > 0 && words[start - 1].chars().count() < room {
+        start -= 1;
+        room -= words[start].chars().count() + 1;
+    }
+    let cut = if start > 0 { "…" } else { "" };
+    cut.to_owned() + &words[start..].join(" ")
 }
 
 /// Bookmarked messages, shown like search results.

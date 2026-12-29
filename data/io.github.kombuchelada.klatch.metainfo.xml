@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.kombuchelada.klatch</id>
+  <name>Klatch</name>
+  <summary>iMessage on Plasma, through your own BlueBubbles server</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.kombuchelada">
+    <name>Kombuchelada</name>
+  </developer>
+  <description>
+    <p>Klatch shows the iMessage and text conversations of your own Mac on your Linux desktop. It looks and behaves like the rest of KDE Plasma, and connects to nothing but the BlueBubbles server you run yourself.</p>
+    <ul>
+      <li>Read, search and send messages, photos and files</li>
+      <li>Search every message you have, not only the recent ones</li>
+      <li>Get notifications you can answer, for people you know only</li>
+      <li>Keep unknown senders and spam in lists of their own</li>
+      <li>Select, copy, forward and bookmark messages</li>
+    </ul>
+    <p>It needs a Mac that runs BlueBubbles Server. Klatch is an independent project, not affiliated with BlueBubbles or Apple.</p>
+  </description>
+  <launchable type="desktop-id">io.github.kombuchelada.klatch.desktop</launchable>
+  <provides>
+    <binary>klatch</binary>
+  </provides>
+  <url type="homepage">https://kombuchelada.github.io/klatch/</url>
+  <url type="bugtracker">https://github.com/Kombuchelada/klatch/issues</url>
+  <url type="help">https://kombuchelada.github.io/#help</url>
+  <url type="donation">https://ko-fi.com/captain_dan</url>
+  <url type="vcs-browser">https://github.com/Kombuchelada/klatch</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>A conversation</caption>
+      <image>https://kombuchelada.github.io/klatch/images/conversation-light.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A group, in dark colors</caption>
+      <image>https://kombuchelada.github.io/klatch/images/group-dark.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Searching every message</caption>
+      <image>https://kombuchelada.github.io/klatch/images/search-light.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+  </content_rating>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <releases>
+    <release version="0.1.0" date="2026-12-29"/>
+  </releases>
+</component>

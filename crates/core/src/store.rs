@@ -778,7 +778,7 @@ impl Store {
                     AND m.date_retracted IS NULL AND m.guid NOT IN (SELECT guid FROM hidden)
                 ORDER BY m.date DESC LIMIT ?2)
              SELECT m.guid, m.chat, m.date, m.from_me, m.sender,
-                snippet(search, 0, char(2), char(3), '…', 12)
+                snippet(search, 0, char(2), char(3), '…', 24)
              FROM search JOIN messages m ON m.rowid = search.rowid
              WHERE search MATCH ?1 AND search.rowid IN (SELECT id FROM newest)
              ORDER BY m.date DESC",

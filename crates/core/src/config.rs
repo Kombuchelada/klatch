@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
-const APP: &str = "kbubbles";
+const APP: &str = "klatch";
 
 #[derive(Debug, Clone)]
 pub struct Paths {
@@ -62,8 +62,8 @@ pub fn normalize_server(input: &str) -> String {
 
 pub async fn load_password(server: &str) -> Result<Option<String>> {
     // For scripts and for testing without a keyring.
-    if let Some(file) = std::env::var_os("KBUBBLES_PASSWORD_FILE") {
-        let password = fs::read_to_string(file).context("reading KBUBBLES_PASSWORD_FILE")?;
+    if let Some(file) = std::env::var_os("KLATCH_PASSWORD_FILE") {
+        let password = fs::read_to_string(file).context("reading KLATCH_PASSWORD_FILE")?;
         return Ok(Some(password.trim_end_matches(['\r', '\n']).to_owned()));
     }
     let keyring = oo7::Keyring::new().await?;
@@ -84,7 +84,7 @@ pub async fn save_password(server: &str, password: &str) -> Result<()> {
     keyring.unlock().await?;
     let attributes = vec![("app", APP), ("server", server)];
     keyring
-        .create_item("KBubbles server password", &attributes, password, true)
+        .create_item("Klatch server password", &attributes, password, true)
         .await?;
     Ok(())
 }

@@ -1,7 +1,9 @@
 [package]
-name = "kbubbles-core"
+name = "klatch-core"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [lints]
@@ -26,5 +28,5 @@ tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
 toml = "1.2.3"
 
 [dev-dependencies]
-kbubbles-fake-server = { path = "../fake-server" }
+klatch-fake-server = { path = "../fake-server" }
 tempfile = "3.27.0"

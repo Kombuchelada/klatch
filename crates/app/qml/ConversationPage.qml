@@ -2,12 +2,12 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as QQC2
 import org.kde.kirigami as Kirigami
-import io.github.kbubbles
+import io.github.kombuchelada.klatch
 
 Kirigami.ScrollablePage {
     id: page
 
-    title: Backend.chatTitle || "KBubbles"
+    title: Backend.chatTitle || "Klatch"
     leftPadding: 0
     rightPadding: 0
     Kirigami.Theme.colorSet: Kirigami.Theme.View
@@ -213,9 +213,15 @@ Kirigami.ScrollablePage {
         spacing: 0
         topMargin: Kirigami.Units.largeSpacing
         bottomMargin: Kirigami.Units.largeSpacing
-        // Dragging with the mouse selects text; the wheel and touch still scroll.
-        acceptedButtons: Qt.NoButton
         currentIndex: -1
+
+        // Dragging with the mouse selects text; the wheel and touch still scroll.
+        Component.onCompleted: {
+            if ("acceptedButtons" in list)
+                list.acceptedButtons = Qt.NoButton;
+            else // Qt before 6.9
+                list.interactive = Qt.binding(() => Kirigami.Settings.hasTransientTouchInput);
+        }
 
         /// The message just jumped to, for a moment.
         property string found

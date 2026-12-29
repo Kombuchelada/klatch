@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Klatch
+GenericName=iMessage Client
+Comment=iMessage through your own BlueBubbles server
+Exec=klatch
+Icon=io.github.kombuchelada.klatch
+Categories=Qt;KDE;Network;InstantMessaging;
+Keywords=imessage;sms;chat;messages;bluebubbles;
+StartupNotify=true
+SingleMainWindow=true
+X-GNOME-UsesNotifications=true
