@@ -40,6 +40,8 @@ use crate::{
 const PAGE: usize = 50;
 const FIRST_SYNC: usize = 1000;
 const CATCH_UP_PAGE: usize = 500;
+const HISTORY_PAGE: usize = 1000;
+const MAX_HITS: usize = 200;
 /// Catch-ups start a little early because iMessage can deliver messages late.
 const OVERLAP_MS: i64 = 60 * 60 * 1000;
 /// After being offline, only messages at most this old are worth a notification.
@@ -58,7 +60,13 @@ pub enum Command {
     /// Skip the wait before the next connection attempt.
     Retry,
     OpenChat(String),
+    /// Open a chat at one of its messages.
+    OpenMessage {
+        chat: String,
+        message: String,
+    },
     LoadOlder,
+    /// Look for chats by name or number, and for messages by their text.
     Search(String),
     View {
         view: View,
@@ -159,6 +167,10 @@ pub enum UiEvent {
     Status(Status),
     Chats(Vec<ChatRow>),
     Counts(Counts),
+    /// Why searching may not find everything yet, or nothing once it does.
+    SearchLimit(String),
+    /// Bring this message of the open conversation into view.
+    Jump(String),
     Notify(Notification),
     /// Take back the notification for a chat: it has been read.
     Dismiss(String),
@@ -208,6 +220,12 @@ enum Sync {
     Chats(Vec<ApiChat>),
     Messages(Vec<ApiMessage>),
     Spam(BTreeSet<String>),
+    /// Older messages, working backwards. Everything from `before` on is stored after this.
+    History {
+        messages: Vec<ApiMessage>,
+        before: i64,
+        done: bool,
+    },
     /// Everything unread on the Mac in `[from, until)`.
     Unread {
         messages: Vec<ApiMessage>,
@@ -284,6 +302,8 @@ struct Engine {
     generation: u64,
     link: Option<JoinHandle<()>>,
     sync: Option<JoinHandle<()>>,
+    /// Downloads old messages, so that searching finds them.
+    history: Option<JoinHandle<()>>,
     retry: Arc<Notify>,
     /// Credentials to save once the server has accepted them.
     remember: bool,
@@ -347,6 +367,7 @@ impl Engine {
             generation: 0,
             link: None,
             sync: None,
+            history: None,
             retry: Arc::default(),
             remember: false,
             search: String::new(),
@@ -430,6 +451,7 @@ impl Engine {
     fn command(&mut self, command: Command) -> Result<()> {
         match command {
             Command::Start => {
+                self.show_search_limit()?;
                 self.show_chats()?;
                 self.server = Config::load(&self.paths).server;
                 if self.server.is_empty() {
@@ -452,19 +474,13 @@ impl Engine {
                 self.connect(&password);
             }
             Command::Retry => self.retry.notify_one(),
-            Command::OpenChat(guid) => {
-                self.chat = Some(OpenChat {
-                    guid: guid.clone(),
-                    limit: PAGE,
-                    loading: false,
-                    exhausted: false,
-                });
-                let from_here = self.find_chat(&guid)?.is_some_and(|c| self.in_view(&c));
-                self.kept = from_here.then(|| guid.clone());
-                self.store.mark_read(&guid)?;
-                self.fetch_page(None);
-                self.show_conversation()?;
-                self.show_chats()?;
+            Command::OpenChat(guid) => self.open_chat(guid, PAGE)?,
+            Command::OpenMessage { chat, message } => {
+                // Nothing between a stored message and now is ever missing, so it is enough to
+                // show more of what is there.
+                let limit = self.store.depth(&chat, &message)? + PAGE;
+                self.open_chat(chat, limit)?;
+                (self.ui)(UiEvent::Jump(message));
             }
             Command::LoadOlder => {
                 let Some(chat) = self.chat.as_mut().filter(|c| !c.loading) else {
@@ -561,9 +577,27 @@ impl Engine {
         Ok(())
     }
 
+    fn open_chat(&mut self, guid: String, limit: usize) -> Result<()> {
+        self.chat = Some(OpenChat {
+            guid: guid.clone(),
+            limit,
+            loading: false,
+            exhausted: false,
+        });
+        let from_here = self.find_chat(&guid)?.is_some_and(|c| self.in_view(&c));
+        self.kept = from_here.then(|| guid.clone());
+        self.store.mark_read(&guid)?;
+        self.fetch_page(None);
+        self.show_conversation()?;
+        self.show_chats()
+    }
+
     fn connect(&mut self, password: &str) {
         self.generation += 1;
-        for task in [self.link.take(), self.sync.take()].into_iter().flatten() {
+        for task in [self.link.take(), self.sync.take(), self.history.take()]
+            .into_iter()
+            .flatten()
+        {
             task.abort();
         }
         match Api::new(&self.server, password) {
@@ -588,8 +622,11 @@ impl Engine {
             Link::Connected => self.connected()?,
             Link::Event(name, data) => self.event(&name, data)?,
             Link::Lost(why) => {
-                if let Some(sync) = self.sync.take() {
-                    sync.abort();
+                for task in [self.sync.take(), self.history.take()]
+                    .into_iter()
+                    .flatten()
+                {
+                    task.abort();
                 }
                 self.status(Phase::Offline, why);
             }
@@ -703,6 +740,22 @@ impl Engine {
                     self.store.set_meta("full_refresh", &now_ms().to_string())?;
                 }
                 self.status(Phase::Online, "");
+                self.fetch_history()?;
+            }
+            Sync::History {
+                messages,
+                before,
+                done,
+            } => {
+                self.keep(&messages, None)?;
+                self.store.set_meta("history_before", &before.to_string())?;
+                if done {
+                    self.store.set_meta("history_done", "1")?;
+                }
+                self.show_search_limit()?;
+                if !self.search.is_empty() {
+                    self.show_chats()?;
+                }
             }
             Sync::Failed(why) => self.status(Phase::Syncing, why),
         }
@@ -1063,6 +1116,42 @@ impl Engine {
         }
     }
 
+    fn fetch_history(&mut self) -> Result<()> {
+        let Some(api) = self.api.clone() else {
+            return Ok(());
+        };
+        if self.store.meta("history_done")?.is_some() {
+            return Ok(());
+        }
+        let before = self.history_before()?;
+        let (tx, generation) = (self.tx.clone(), self.generation);
+        let send = move |sync| _ = tx.send(Msg::Sync(generation, sync));
+        if let Some(old) = self
+            .history
+            .replace(tokio::spawn(history(api, before, send)))
+        {
+            old.abort();
+        }
+        Ok(())
+    }
+
+    fn history_before(&self) -> Result<Option<i64>> {
+        Ok(self
+            .store
+            .meta("history_before")?
+            .and_then(|v| v.parse().ok()))
+    }
+
+    fn show_search_limit(&self) -> Result<()> {
+        let limit = if self.store.meta("history_done")?.is_some() {
+            String::new()
+        } else {
+            rows::searched_back(self.history_before()?)
+        };
+        (self.ui)(UiEvent::SearchLimit(limit));
+        Ok(())
+    }
+
     fn in_view(&self, c: &StoredChat) -> bool {
         self.view.shows(c) && (!self.unread_only || c.unread > 0)
     }
@@ -1095,8 +1184,18 @@ impl Engine {
             })
             .map(|c| (c, rows::chat_row(c, &self.contacts)))
             .filter(|(c, row)| self.search.is_empty() || matches(c, row))
-            .map(|(_, row)| row)
-            .collect();
+            .map(|(_, row)| ChatRow {
+                section: if self.search.is_empty() { "" } else { "Chats" },
+                ..row
+            });
+        let by_guid: HashMap<&str, &StoredChat> =
+            chats.iter().map(|c| (c.guid.as_str(), c)).collect();
+        let hits = self.store.search(&self.search, MAX_HITS)?;
+        let found = hits.iter().filter_map(|hit| {
+            let chat = by_guid.get(hit.chat.as_str())?;
+            Some(rows::hit_row(hit, chat, &self.contacts))
+        });
+        let rows = rows.chain(found).collect();
         (self.ui)(UiEvent::Chats(rows));
         for c in chats.iter().filter(|c| c.unread == 0) {
             if self.notified.remove(&c.guid) {
@@ -1148,6 +1247,41 @@ impl Engine {
             has_older,
         }));
         Ok(())
+    }
+}
+
+/// Downloads everything older than `before`, newest first, until there is nothing left.
+async fn history(api: Api, mut before: Option<i64>, send: impl Fn(Sync)) {
+    // Whatever the user is waiting for goes first.
+    sleep(Duration::from_secs(5)).await;
+    loop {
+        let messages = match api.latest(None, before, HISTORY_PAGE).await {
+            Ok(messages) => messages,
+            Err(e) => {
+                eprintln!("Couldn't download older messages yet: {e}");
+                sleep(Duration::from_secs(60)).await;
+                continue;
+            }
+        };
+        let done = messages.len() < HISTORY_PAGE;
+        let oldest = messages.iter().filter_map(|m| m.date_created).min();
+        // One past the oldest, because messages can share a timestamp, unless that would ask for
+        // the same page forever.
+        let mut next = oldest.map_or(0, |d| d + 1);
+        if before == Some(next) {
+            next -= 1;
+        }
+        before = Some(next);
+        send(Sync::History {
+            messages,
+            before: next,
+            done,
+        });
+        if done {
+            return;
+        }
+        // Leaves the Mac room to breathe.
+        sleep(Duration::from_millis(250)).await;
     }
 }
 

@@ -8,7 +8,9 @@ use serde::Serialize;
 
 use crate::{
     api::ApiAttachment,
-    store::{Contact, Sending, StoredChat, StoredMessage, address_key},
+    store::{
+        Contact, Hit, MATCH_END, MATCH_START, Sending, StoredChat, StoredMessage, address_key,
+    },
 };
 
 pub type Contacts = HashMap<String, Contact>;
@@ -23,6 +25,22 @@ pub struct ChatRow {
     pub is_group: bool,
     pub unread: i64,
     pub muted: bool,
+    /// While searching, what kind of result this is.
+    pub section: &'static str,
+    /// The message this row stands for, when it's a search result rather than a chat.
+    pub message: String,
+    /// The preview as HTML with the matching words in bold, for search results.
+    pub html: String,
+}
+
+impl ChatRow {
+    pub fn key(&self) -> &str {
+        if self.message.is_empty() {
+            &self.guid
+        } else {
+            &self.message
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -254,6 +272,42 @@ pub fn chat_row(chat: &StoredChat, contacts: &Contacts) -> ChatRow {
         is_group: chat.is_group,
         unread: chat.unread,
         muted: chat.muted,
+        ..Default::default()
+    }
+}
+
+/// A search result: a message, shown like a chat.
+pub fn hit_row(hit: &Hit, chat: &StoredChat, contacts: &Contacts) -> ChatRow {
+    let who = if hit.from_me {
+        "You: ".to_owned()
+    } else if chat.is_group && !hit.sender.is_empty() {
+        format!("{}: ", first_name(&hit.sender, contacts))
+    } else {
+        String::new()
+    };
+    let words: Vec<&str> = clean(&hit.excerpt).split_whitespace().collect();
+    let line = who + &words.join(" ");
+    let mut html = String::new();
+    escape(&line, &mut html);
+    ChatRow {
+        section: "Messages",
+        message: hit.guid.clone(),
+        preview: line.replace([MATCH_START, MATCH_END], ""),
+        html: html.replace(MATCH_START, "<b>").replace(MATCH_END, "</b>"),
+        time: short_when(local(hit.date), Local::now().date_naive()),
+        unread: 0,
+        ..chat_row(chat, contacts)
+    }
+}
+
+/// How far back searching reaches while the history is still being downloaded.
+pub fn searched_back(oldest: Option<i64>) -> String {
+    match oldest {
+        Some(ms) => format!(
+            "Searched back to {}. Older messages are still downloading.",
+            local(ms).format("%B %Y")
+        ),
+        None => "Only recent messages so far. Older ones are still to be downloaded.".into(),
     }
 }
 

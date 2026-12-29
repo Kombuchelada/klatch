@@ -15,7 +15,7 @@ use crate::api::{ApiAttachment, ApiChat, ApiMessage};
 
 /// Changes since the first schema, applied in order. The database's `user_version` says how many
 /// it already has.
-const UPGRADES: [&str; 2] = [
+const UPGRADES: [&str; 3] = [
     // Messages could be stored without their sender. They are only a copy, so the next sync
     // fetches them again; chats stay because they hold what has been read here.
     "DELETE FROM messages; DELETE FROM meta WHERE key IN ('cursor', 'full_refresh');",
@@ -29,6 +29,22 @@ const UPGRADES: [&str; 2] = [
         text TEXT NOT NULL, file TEXT NOT NULL, state INTEGER NOT NULL, error TEXT NOT NULL
      ) STRICT;
      DELETE FROM meta WHERE key = 'full_refresh';",
+    // Searching. The index holds no text of its own; triggers keep it in step. Without `prefix`,
+    // the excerpts of common beginnings such as "th" take a second to put together.
+    "CREATE VIRTUAL TABLE search USING fts5(
+        text, content = 'messages', tokenize = 'unicode61 remove_diacritics 2',
+        prefix = '1 2 3 4');
+     CREATE TRIGGER search_insert AFTER INSERT ON messages BEGIN
+        INSERT INTO search (rowid, text) VALUES (new.rowid, new.text);
+     END;
+     CREATE TRIGGER search_delete AFTER DELETE ON messages BEGIN
+        INSERT INTO search (search, rowid, text) VALUES ('delete', old.rowid, old.text);
+     END;
+     CREATE TRIGGER search_update AFTER UPDATE OF text ON messages WHEN old.text != new.text BEGIN
+        INSERT INTO search (search, rowid, text) VALUES ('delete', old.rowid, old.text);
+        INSERT INTO search (rowid, text) VALUES (new.rowid, new.text);
+     END;
+     INSERT INTO search (search) VALUES ('rebuild');",
 ];
 
 const SCHEMA: &str = "
@@ -137,6 +153,22 @@ pub struct Contact {
     pub name: String,
     pub avatar: String,
 }
+
+/// A message found by searching.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hit {
+    pub guid: String,
+    pub chat: String,
+    pub date: i64,
+    pub from_me: bool,
+    pub sender: String,
+    /// The part around the match, with each matching word between [`MATCH_START`] and
+    /// [`MATCH_END`].
+    pub excerpt: String,
+}
+
+pub const MATCH_START: char = '\u{2}';
+pub const MATCH_END: char = '\u{3}';
 
 pub struct Store {
     db: Connection,
@@ -592,6 +624,53 @@ impl Store {
             "SELECT {MESSAGE_COLUMNS} FROM messages WHERE guid = ?"
         ))?;
         q.query_row([guid], read_message).optional()
+    }
+
+    /// The newest messages containing words that start with each word of `text`.
+    pub fn search(&self, text: &str, limit: usize) -> Result<Vec<Hit>> {
+        // Only letters and digits get through, so nothing in here can be search syntax.
+        let words: Vec<String> = text
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(|w| format!("\"{w}\"*"))
+            .collect();
+        if words.iter().all(|w| w.chars().count() < 5) {
+            // Single letters match nearly everything.
+            return Ok(vec![]);
+        }
+        let mut q = self.db.prepare_cached(
+            "WITH newest AS MATERIALIZED (
+                SELECT m.rowid AS id FROM search JOIN messages m ON m.rowid = search.rowid
+                WHERE search MATCH ?1 AND m.item_type = 0 AND m.reaction = ''
+                    AND m.date_retracted IS NULL
+                ORDER BY m.date DESC LIMIT ?2)
+             SELECT m.guid, m.chat, m.date, m.from_me, m.sender,
+                snippet(search, 0, char(2), char(3), '…', 12)
+             FROM search JOIN messages m ON m.rowid = search.rowid
+             WHERE search MATCH ?1 AND search.rowid IN (SELECT id FROM newest)
+             ORDER BY m.date DESC",
+        )?;
+        q.query_map(params![words.join(" "), limit as i64], |r| {
+            Ok(Hit {
+                guid: r.get(0)?,
+                chat: r.get(1)?,
+                date: r.get(2)?,
+                from_me: r.get(3)?,
+                sender: r.get(4)?,
+                excerpt: r.get(5)?,
+            })
+        })?
+        .collect()
+    }
+
+    /// How many of a chat's messages are at least as new as this one.
+    pub fn depth(&self, chat: &str, guid: &str) -> Result<usize> {
+        self.db.query_row(
+            "SELECT count(*) FROM messages WHERE chat = ?1
+                AND date >= (SELECT date FROM messages WHERE guid = ?2)",
+            [chat, guid],
+            |r| r.get::<_, i64>(0).map(|n| n as usize),
+        )
     }
 
     /// Chats with at least one message, most recent first.

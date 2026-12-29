@@ -36,6 +36,18 @@ Item {
 
     implicitHeight: layout.implicitHeight
 
+    // Lights up the message a search result pointed to.
+    Rectangle {
+        anchors.fill: parent
+        color: Kirigami.Theme.textColor
+        opacity: root.guid === root.ListView.view?.found ? 0.18 : 0
+        Behavior on opacity {
+            NumberAnimation {
+                duration: Kirigami.Units.veryLongDuration
+            }
+        }
+    }
+
     ColumnLayout {
         id: layout
 

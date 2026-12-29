@@ -51,6 +51,11 @@ pub mod qobject {
         #[qinvokable]
         fn listen(self: Pin<&mut Self>);
 
+        /// The row with this id, or -1.
+        #[qinvokable]
+        #[cxx_name = "indexOf"]
+        fn index_of(&self, guid: &QString) -> i32;
+
         #[qinvokable]
         #[cxx_override]
         fn data(&self, index: &QModelIndex, role: i32) -> QVariant;
@@ -134,7 +139,7 @@ enum Row {
 impl Row {
     fn key(&self) -> &str {
         match self {
-            Self::Chat(c) => &c.guid,
+            Self::Chat(c) => c.key(),
             Self::Message(m) => &m.guid,
         }
     }
@@ -153,6 +158,9 @@ impl Row {
                 5 => b(&c.is_group),
                 6 => QVariant::from(&(c.unread as i32)),
                 22 => b(&c.muted),
+                10 => s(&c.html),
+                27 => QVariant::from(&QString::from(c.section)),
+                28 => s(&c.message),
                 _ => QVariant::default(),
             },
             Self::Message(m) => match role {
@@ -184,7 +192,7 @@ impl Row {
     }
 }
 
-const ROLES: [&str; 27] = [
+const ROLES: [&str; 29] = [
     "guid",
     "title",
     "preview",
@@ -212,6 +220,8 @@ const ROLES: [&str; 27] = [
     "pending",
     "canRetry",
     "canDiscard",
+    "section",
+    "message",
 ];
 /// Qt::UserRole + 1
 const FIRST_ROLE: i32 = 257;
@@ -243,6 +253,12 @@ impl qobject::RowModel {
             // Queueing only fails once the window is gone.
             _ = thread.queue(move |this| this.show(chat, rows));
         });
+    }
+
+    fn index_of(&self, guid: &QString) -> i32 {
+        let guid = guid.to_string();
+        let found = self.rows.iter().position(|r| r.key() == guid);
+        found.map_or(-1, |i| i as i32)
     }
 
     fn show(mut self: Pin<&mut Self>, chat: String, rows: Vec<Row>) {
