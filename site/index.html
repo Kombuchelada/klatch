@@ -157,6 +157,42 @@ sudo pacman -Sy klatch</code></pre>
         </p>
       </section>
 
+      <section class="k-sec" aria-labelledby="private-api">
+        <h2 id="private-api">With the Private API</h2>
+        <p>
+          Klatch works with a server as it comes. If yours also has BlueBubbles'
+          <a href="https://docs.bluebubbles.app/private-api/">Private API</a> set up and connected,
+          Klatch notices and can do more:
+        </p>
+        <ul>
+          <li>React to messages and reply to a particular one.</li>
+          <li>Edit a message for 15 minutes, and unsend it for 2. Klatch doesn't offer editing with BlueBubbles Server up to 1.9.12 on macOS 26 or later, because there it <a href="https://github.com/BlueBubblesApp/bluebubbles-server/issues/898">crashes Messages</a>.</li>
+          <li>Start a group, rename it, add and remove people, and leave it.</li>
+          <li>Show when somebody types, and tell people you know when you do.</li>
+          <li>Mark messages as read on your Apple devices when you read them here. The sender then gets a read receipt, if you have those turned on.</li>
+        </ul>
+        <p>
+          The Private API needs System Integrity Protection to be off on the Mac. That makes the Mac
+          less secure, so decide for yourself whether it's worth it.
+        </p>
+        <div class="k-split shots">
+          <figure>
+            <picture>
+              <source srcset="images/actions-dark.png" media="(prefers-color-scheme: dark)">
+              <img src="images/actions-light.png" width="1300" height="860" loading="lazy" alt="The menu of a message just sent: six reactions, then Reply, Edit, Unsend, Copy, Forward and more">
+            </picture>
+            <figcaption>React, reply, edit and unsend.</figcaption>
+          </figure>
+          <figure>
+            <picture>
+              <source srcset="images/group-info-dark.png" media="(prefers-color-scheme: dark)">
+              <img src="images/group-info-light.png" width="1300" height="860" loading="lazy" alt="Group Info: the group's name with a Rename button, three people who can each be removed, Add Person and Leave Group">
+            </picture>
+            <figcaption>Manage a group.</figcaption>
+          </figure>
+        </div>
+      </section>
+
       <section class="k-sec" aria-labelledby="status">
         <h2 id="status">Status</h2>
         <p>Klatch is new. How far each part has been checked:</p>
@@ -165,6 +201,7 @@ sudo pacman -Sy klatch</code></pre>
           <tbody>
             <tr><td>Reading, searching and live messages</td><td>Used with a real server (BlueBubbles 1.9.12 on macOS 27).</td></tr>
             <tr><td>Sending</td><td>Tested against a stand-in server. <strong>A first message to somebody new hasn't been tried through a real one.</strong></td></tr>
+            <tr><td>With the Private API</td><td>Reactions, replies, unsending, passing on what was read, showing others that you type, and starting and using a group work with a real server (BlueBubbles 1.9.12 on macOS 27). So do editing and seeing somebody type, with a newer helper than the one it comes with. <strong>Renaming a group, adding and removing people, and leaving have only been tested against the stand-in server.</strong></td></tr>
             <tr><td>Debian 13, Ubuntu 26.04, Fedora, Arch</td><td>Every build is installed on each, and signs in to the stand-in server.</td></tr>
             <tr><td>Plasma 6 on Wayland</td><td>Where it's developed.</td></tr>
             <tr><td>Flatpak</td><td>Signs in and syncs from its sandbox. <strong>Its tray icon, notifications and saved password haven't been tried on a real desktop.</strong></td></tr>
@@ -177,7 +214,7 @@ sudo pacman -Sy klatch</code></pre>
         <h2 id="faq">Questions</h2>
         <div class="k-faq">
           <details open><summary>Can I use it without a Mac?</summary><p>No. The messages come from a Mac of yours that is signed in to iMessage and runs BlueBubbles Server.</p></details>
-          <details><summary>Which features of iMessage are missing?</summary><p>Sending message effects and changing a group's photo. Sending reactions, replies and edits, unsending, showing when somebody types, starting a group, and marking messages as read on your Apple devices work only if your server has BlueBubbles' Private API, for which macOS has to be modified. Without it, reactions, replies and edits by others are still shown.</p></details>
+          <details><summary>Which features of iMessage are missing?</summary><p>Sending message effects and changing a group's photo. Sending reactions, replies and edits, unsending, showing when somebody types, starting a group, and marking messages as read on your Apple devices work only if your server has BlueBubbles' <a href="#private-api">Private API</a>, for which macOS has to be modified. Without it, reactions, replies and edits by others are still shown.</p></details>
           <details><summary>Does it work outside KDE?</summary><p>It should, with Plasma's look, but nobody has tried yet. If you do, <a href="https://github.com/Kombuchelada/kombuchelada.github.io/discussions">say how it went</a>.</p></details>
           <details><summary>Where does it keep my messages?</summary><p>On your computer, in a folder only you can read. The <a href="privacy/">privacy page</a> says where.</p></details>
           <details><summary>Is it safe to reach my server over the internet?</summary><p>Use HTTPS or a private network such as Tailscale. The server's interface takes the password in the address of every request.</p></details>

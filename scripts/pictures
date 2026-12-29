@@ -78,7 +78,21 @@ click 150 120 # the group
 sleep 1
 xdotool mousemove 700 1
 shot group
+click 1277 24 # who is in it
+sleep 1
+xdotool mousemove 700 1
+shot group-info
+xdotool key Escape
+sleep 1
 click 130 24 # search
 xdotool type --delay 20 "lake"
 sleep 2
 shot search
+xdotool key ctrl+a BackSpace
+sleep 1
+click 150 120 # the group
+xdotool type --delay 20 "Clear skies all weekend! I'll bring the tent, the stove and the good chairs"
+xdotool key Return
+sleep 2
+click 1255 755 3 # what can be done with it
+shot actions

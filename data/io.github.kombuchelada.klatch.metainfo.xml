@@ -41,6 +41,10 @@
       <caption>Searching every message</caption>
       <image>https://kombuchelada.github.io/klatch/images/search-light.png</image>
     </screenshot>
+    <screenshot>
+      <caption>Reactions, replies, editing and unsending, if the server has the Private API</caption>
+      <image>https://kombuchelada.github.io/klatch/images/actions-light.png</image>
+    </screenshot>
   </screenshots>
   <content_rating type="oars-1.1">
     <content_attribute id="social-chat">intense</content_attribute>

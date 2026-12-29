@@ -108,6 +108,10 @@ can do more:
   receipt, if you have those turned on. Without the Private API it only works the other way round:
   what you read there is read here.
 
+| React, reply, edit and unsend | Manage a group |
+| --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/actions-dark.png"><img src="docs/images/actions-light.png" width="410" alt="The menu of a message just sent: six reactions, then Reply, Edit, Unsend, Copy, Forward and more"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/group-info-dark.png"><img src="docs/images/group-info-light.png" width="410" alt="Group Info: the group's name with a Rename button, three people who can each be removed, Add Person and Leave Group"></picture> |
+
 The Private API needs System Integrity Protection to be off on the Mac. That makes the Mac less
 secure, so decide for yourself whether it's worth it.
 
