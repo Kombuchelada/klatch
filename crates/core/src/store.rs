@@ -13,6 +13,9 @@ use rusqlite::{Connection, OptionalExtension, Result, Row, named_params, params}
 
 use crate::api::{ApiAttachment, ApiChat, ApiMessage};
 
+/// 1: messages could be stored without their sender.
+const CONTENT_VERSION: i64 = 1;
+
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS chats (
@@ -139,6 +142,15 @@ impl Store {
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.pragma_update(None, "synchronous", "NORMAL")?;
         db.execute_batch(SCHEMA)?;
+        // Bumped when stored messages turn out to be wrong. They are only a copy, so the next
+        // sync fetches them again; chats stay because they hold what has been read here.
+        let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if version < CONTENT_VERSION {
+            db.execute_batch(
+                "DELETE FROM messages; DELETE FROM meta WHERE key IN ('cursor', 'full_refresh');",
+            )?;
+            db.pragma_update(None, "user_version", CONTENT_VERSION)?;
+        }
         Ok(Self { db })
     }
 
@@ -275,6 +287,18 @@ impl Store {
                     params![h.rowid, h.address],
                 )?;
             }
+            let sender = match &m.handle {
+                Some(h) => h.address.clone(),
+                None if m.is_from_me => String::new(),
+                None => tx
+                    .query_row(
+                        "SELECT address FROM handles WHERE rowid = ?",
+                        [m.handle_id],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .unwrap_or_default(),
+            };
             let attachments = serde_json::to_string(m.attachments.as_deref().unwrap_or_default())
                 .expect("plain data serializes");
             let text = match (m.subject.as_deref(), m.text.as_deref()) {
@@ -288,6 +312,7 @@ impl Store {
                  ON CONFLICT (guid) DO UPDATE SET
                     server_rowid = max(server_rowid, excluded.server_rowid),
                     chat = excluded.chat,
+                    sender = CASE WHEN excluded.sender = '' THEN sender ELSE excluded.sender END,
                     text = CASE WHEN coalesce(excluded.date_edited, 0) >= coalesce(date_edited, 0)
                         THEN excluded.text ELSE text END,
                     attachments = CASE WHEN excluded.attachments = '[]'
@@ -300,7 +325,7 @@ impl Store {
                 named_params! {
                     ":guid": m.guid, ":rowid": m.rowid, ":chat": chat, ":date": date,
                     ":from_me": m.is_from_me,
-                    ":sender": m.handle.as_ref().map_or("", |h| h.address.as_str()),
+                    ":sender": sender,
                     ":other": m.other_handle, ":text": text, ":attachments": attachments,
                     ":error": m.error, ":read": m.date_read, ":delivered": m.date_delivered,
                     ":edited": m.date_edited, ":retracted": m.date_retracted,
@@ -407,6 +432,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::ApiHandle;
 
     fn message(text: &str, edited: Option<i64>, attachments: usize) -> ApiMessage {
         ApiMessage {
@@ -416,6 +442,53 @@ mod tests {
             date_edited: edited,
             attachments: Some(vec![ApiAttachment::default(); attachments]),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_sender_is_kept_from_whichever_copy_names_them() {
+        // The chat list sends a copy of each newest message with only the sender's number.
+        let ana = || ApiHandle {
+            rowid: 7,
+            address: "ana@example.com".into(),
+        };
+        let full = || ApiMessage {
+            handle: Some(ana()),
+            handle_id: 7,
+            ..message("hi", None, 0)
+        };
+        let nameless = || ApiMessage {
+            handle_id: 7,
+            ..message("hi", None, 0)
+        };
+        let chat = ApiChat {
+            guid: "c".into(),
+            participants: vec![ana()],
+            ..Default::default()
+        };
+        let cases = [
+            ("named later", false, vec![nameless(), full()]),
+            ("named earlier", false, vec![full(), nameless()]),
+            (
+                "only the number, but a known participant",
+                true,
+                vec![nameless()],
+            ),
+        ];
+        for (name, know_participants, copies) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let mut store = Store::open(&dir.path().join("t.db")).unwrap();
+            if know_participants {
+                store.upsert_chats(std::slice::from_ref(&chat), 0).unwrap();
+            }
+            for copy in copies {
+                store.upsert_messages(&[copy], Some("c")).unwrap();
+            }
+            assert_eq!(
+                store.message("m1").unwrap().unwrap().sender,
+                "ana@example.com",
+                "{name}"
+            );
         }
     }
 

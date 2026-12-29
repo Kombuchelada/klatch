@@ -148,13 +148,24 @@ fn clean(text: &str) -> &str {
     text.trim_matches(|c: char| c == '\u{fffc}' || c == '\u{fffd}' || c.is_whitespace())
 }
 
-fn visible(a: &&ApiAttachment) -> bool {
-    !a.hide_attachment
-        && !a
-            .transfer_name
-            .as_deref()
-            .unwrap_or("")
-            .ends_with(".pluginPayloadAttachment")
+/// The attachments worth showing.
+fn visible(all: &[ApiAttachment]) -> impl Iterator<Item = &ApiAttachment> {
+    let has_size = |a: &ApiAttachment| a.width.unwrap_or(0.0) > 0.0;
+    all.iter().enumerate().filter_map(move |(i, a)| {
+        let internal = a.hide_attachment
+            || a.transfer_name
+                .as_deref()
+                .unwrap_or("")
+                .ends_with(".pluginPayloadAttachment");
+        // Messages can list a photo twice: a preview, then the original it hasn't downloaded.
+        // The original has no size and can't be fetched.
+        let missing_original = i > 0
+            && kind(a) == "image"
+            && !has_size(a)
+            && has_size(&all[i - 1])
+            && all[i - 1].transfer_name == a.transfer_name;
+        (!internal && !missing_original).then_some(a)
+    })
 }
 
 fn kind(a: &ApiAttachment) -> &'static str {
@@ -189,7 +200,7 @@ fn summary(m: &StoredMessage) -> String {
     if !text.is_empty() {
         return text.split_whitespace().collect::<Vec<_>>().join(" ");
     }
-    match m.attachments.iter().find(visible).map(kind) {
+    match visible(&m.attachments).next().map(kind) {
         Some("image") => "Photo".into(),
         Some("video") => "Video".into(),
         Some("audio") => "Audio message".into(),
@@ -399,10 +410,7 @@ pub fn message_rows(messages: &[StoredMessage], look: &Lookups) -> Vec<MessageRo
     let mut rows: Vec<(MessageRow, &StoredMessage)> = Vec::new();
     for m in messages.iter().filter(|m| m.reaction.is_empty()) {
         let text = clean(&m.text);
-        let shown: Vec<AttachmentView> = m
-            .attachments
-            .iter()
-            .filter(visible)
+        let shown: Vec<AttachmentView> = visible(&m.attachments)
             .map(|a| (look.attachment)(a))
             .collect();
         let event = event_text(m, contacts, (look.handle)(m.other_handle));
@@ -589,6 +597,45 @@ mod tests {
                     "{tag} from {text}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_photo_and_its_missing_original_show_once() {
+        let photo = |name: &str, width: f64| ApiAttachment {
+            guid: format!("{name}-{width}"),
+            mime_type: Some("image/jpeg".into()),
+            transfer_name: Some(name.into()),
+            width: Some(width),
+            ..Default::default()
+        };
+        let cases = [
+            (
+                "preview, missing original",
+                vec![photo("a.jpg", 750.0), photo("a.jpg", 0.0)],
+                1,
+            ),
+            (
+                "two photos sharing a name",
+                vec![photo("a.jpg", 750.0), photo("a.jpg", 900.0)],
+                2,
+            ),
+            (
+                "no preview to fall back on",
+                vec![photo("a.jpg", 750.0), photo("b.jpg", 0.0)],
+                2,
+            ),
+        ];
+        for (name, attachments, expected) in cases {
+            let row = &rows(&[StoredMessage {
+                attachments,
+                ..message("m", "")
+            }])[0];
+            assert_eq!(
+                row.attachments.matches("\"guid\"").count(),
+                expected,
+                "{name}"
+            );
         }
     }
 

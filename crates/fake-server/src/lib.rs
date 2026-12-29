@@ -214,6 +214,8 @@ async fn chats(State(s): State<Server>, Json(body): Json<Value>) -> Json<Value> 
             let mut last = last.clone();
             last["attachments"] = json!([]);
             last["chats"] = json!([]);
+            last["handleId"] = last["handle"]["originalROWID"].as_u64().unwrap_or(0).into();
+            last["handle"] = Value::Null;
             chat["lastMessage"] = last;
         }
     }
@@ -256,7 +258,15 @@ async fn file(State(s): State<Server>, Path(guid): Path<String>) -> Response {
         Some((_, mime, content)) => {
             ([("content-type", *mime)], Bytes::from(content.clone())).into_response()
         }
-        None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        None => {
+            let error =
+                json!({"type": "Server Error", "message": "Attachment does not exist in disk!"});
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"status": 500, "error": error})),
+            )
+                .into_response()
+        }
     }
 }
 

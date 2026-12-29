@@ -53,6 +53,19 @@ Item {
         }
     }
 
+    readonly property string label: ({
+            image: "Photo",
+            video: "Video",
+            audio: "Audio message"
+        })[attachment.kind] ?? "File"
+
+    TextMetrics {
+        id: metrics
+        text: root.attachment.name + " (" + root.attachment.size + ")"
+        elide: Text.ElideMiddle
+        elideWidth: root.maxWidth - Kirigami.Units.gridUnit * 3
+    }
+
     QQC2.Button {
         id: file
         anchors.fill: parent
@@ -62,7 +75,10 @@ Item {
                 audio: "audio-x-generic-symbolic",
                 image: "image-x-generic-symbolic"
             })[root.attachment.kind] ?? "document-open-symbolic"
-        text: root.attachment.error ? root.attachment.name + " — " + root.attachment.error : root.attachment.name + " (" + root.attachment.size + ")"
+        text: root.attachment.error ? root.label + " unavailable" : metrics.elidedText
+        QQC2.ToolTip.text: root.attachment.name + "\n" + (root.attachment.error ? root.attachment.error + "\nClick to try again." : root.attachment.size)
+        QQC2.ToolTip.visible: hovered
+        QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
         onClicked: Backend.fetch(root.attachment.guid, true)
     }
 }

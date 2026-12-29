@@ -72,8 +72,7 @@ Item {
             Layout.leftMargin: root.avatarSpace + Kirigami.Units.largeSpacing
             Layout.topMargin: Kirigami.Units.largeSpacing
             textFormat: Text.PlainText
-            font: Kirigami.Theme.smallFont
-            opacity: 0.8
+            font.weight: Font.Bold
             text: root.sender
         }
 

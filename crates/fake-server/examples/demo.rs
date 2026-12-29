@@ -214,6 +214,23 @@ async fn main() {
         {"guid": "doc-1", "mimeType": "application/pdf", "transferName": "Cabin rental.pdf", "totalBytes": 184_000}]}),
     );
 
+    // Listed, but not on the server's disk.
+    say(
+        g,
+        Some(cleo),
+        now - 99 * MIN,
+        "\u{fffc}",
+        json!({"attachments": [
+        {"guid": "gone", "mimeType": "image/jpeg", "transferName": "IMG_20261227_194205461.jpg", "totalBytes": 3_572_843, "width": 4032, "height": 3024}]}),
+    );
+    say(
+        g,
+        Some(ben),
+        now - 98 * MIN,
+        "I'm already out $150 on drum heads",
+        json!({}),
+    );
+
     for i in 0..40 {
         let phone = format!("+1646555{:04}", 100 + i);
         let guid = format!("any;-;{phone}");

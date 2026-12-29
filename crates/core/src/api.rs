@@ -85,6 +85,8 @@ pub struct ApiMessage {
     pub text: Option<String>,
     pub subject: Option<String>,
     pub handle: Option<ApiHandle>,
+    /// Which handle sent it. Present even where the server leaves `handle` itself out.
+    pub handle_id: i64,
     pub other_handle: i64,
     pub attachments: Option<Vec<ApiAttachment>>,
     pub error: i64,
@@ -245,7 +247,20 @@ impl Api {
                 encode(guid)
             ))
             .query(&[("password", self.password.as_str()), ("force", "false")]);
-        let mut response = Self::check(request.send().await?)?;
+        let response = request.send().await?;
+        if response.status() == StatusCode::INTERNAL_SERVER_ERROR {
+            // The one failure worth explaining. It is common, and nothing is broken.
+            let body: Value = response.json().await.unwrap_or_default();
+            let reason = body["error"]["message"].as_str().unwrap_or("");
+            return Err(ApiError::Other(
+                if reason.contains("does not exist in disk") {
+                    "Not on your Mac. It may only be in iCloud.".into()
+                } else {
+                    format!("The server couldn't send this file. {reason}")
+                },
+            ));
+        }
+        let mut response = Self::check(response)?;
         let io = |e: std::io::Error| ApiError::Other(e.to_string());
         let mut file = tokio::fs::File::create(to).await.map_err(io)?;
         let mut written = 0;
