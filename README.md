@@ -5,7 +5,8 @@ server. The interface is Kirigami/QML; everything behind it is Rust. It is not a
 the BlueBubbles project.
 
 **This is a prototype.** It shows chats, history, pictures and live messages, sends text and
-files, and notifies about new messages. Closing the window leaves it in the tray.
+files, searches everything, and notifies about new messages. Closing the window leaves it in the
+tray.
 
 What it leaves out, and why:
 
@@ -25,8 +26,9 @@ What it leaves out, and why:
     scripts/demo      # invented conversations, nothing real touched
     scripts/install   # builds a release into ~/.local
 
-The password is kept in the system keyring. Messages are cached in `~/.local/share/kbubbles`,
-pictures in `~/.cache/kbubbles`.
+The password is kept in the system keyring. The first run downloads every message in the background,
+so that search can look through them; until that is done, the search results say how far back they
+go. Messages are stored in `~/.local/share/kbubbles`, pictures in `~/.cache/kbubbles`.
 
 ## Layout
 
@@ -42,7 +44,7 @@ Rules worth keeping:
 - Nothing is ever sent twice without the user asking. The server can fail to answer about a message
   that did go out, so such a message is marked "may not have been sent" and left alone.
 - Strangers and spam never cause notifications.
-- Message text is untrusted, in notifications too. Only `rows::linked` and `rows::notification`
-  produce HTML, and only `linked` adds markup: links.
+- Message text is untrusted, in notifications too. Only `rows::linked`, `rows::hit_row` and
+  `rows::notification` produce HTML. `linked` adds links and `hit_row` bold; nothing else adds markup.
 
 `cargo test` runs everything; it needs no server.

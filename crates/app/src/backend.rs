@@ -46,6 +46,8 @@ pub mod qobject {
         #[qproperty(i32, unread_unknown, cxx_name = "unreadUnknown")]
         #[qproperty(i32, unread_spam, cxx_name = "unreadSpam")]
         #[qproperty(i32, drafts)]
+        /// Why searching may not find everything yet, or empty.
+        #[qproperty(QString, search_limit, cxx_name = "searchLimit")]
         #[qproperty(bool, has_tray, cxx_name = "hasTray")]
         type Backend = super::BackendRust;
 
@@ -53,6 +55,8 @@ pub mod qobject {
         #[cxx_name = "openFile"]
         fn open_file(self: Pin<&mut Self>, path: QString, reveal: bool);
 
+        #[qsignal]
+        fn jump(self: Pin<&mut Self>, message: QString);
         /// `body` is markup.
         #[qsignal]
         fn notify(
@@ -82,6 +86,9 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "openChat"]
         fn open_chat(&self, guid: &QString);
+        #[qinvokable]
+        #[cxx_name = "openMessage"]
+        fn open_message(&self, chat: &QString, message: &QString);
         #[qinvokable]
         #[cxx_name = "loadOlder"]
         fn load_older(&self);
@@ -130,6 +137,7 @@ pub struct BackendRust {
     unread_unknown: i32,
     unread_spam: i32,
     drafts: i32,
+    search_limit: QString,
     has_tray: bool,
 }
 
@@ -189,6 +197,14 @@ impl qobject::Backend {
                         this.as_mut().set_drafts(c.drafts as i32);
                     })
                 }
+                UiEvent::SearchLimit(why) => {
+                    let why = why.clone();
+                    thread.queue(move |this| this.set_search_limit(why.as_str().into()))
+                }
+                UiEvent::Jump(message) => {
+                    let message = message.clone();
+                    thread.queue(move |this| this.jump(message.as_str().into()))
+                }
                 UiEvent::Notify(n) => {
                     let n = n.clone();
                     thread.queue(move |this| {
@@ -240,6 +256,13 @@ impl qobject::Backend {
 
     fn open_chat(&self, guid: &QString) {
         send(Command::OpenChat(guid.to_string()));
+    }
+
+    fn open_message(&self, chat: &QString, message: &QString) {
+        send(Command::OpenMessage {
+            chat: chat.to_string(),
+            message: message.to_string(),
+        });
     }
 
     fn load_older(&self) {

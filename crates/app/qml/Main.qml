@@ -42,9 +42,12 @@ Kirigami.ApplicationWindow {
         root.raise();
         KWindowSystem.activateWindow(root);
     }
-    function openChat(guid) {
+    function openChat(guid, message) {
         conversation.saveDraft();
-        Backend.openChat(guid);
+        if (message)
+            Backend.openMessage(guid, message);
+        else
+            Backend.openChat(guid);
         root.pageStack.currentIndex = 1;
         conversation.focusComposer();
     }
@@ -74,7 +77,7 @@ Kirigami.ApplicationWindow {
 
     ChatListPage {
         id: chatList
-        onChosen: guid => root.openChat(guid)
+        onChosen: (guid, message) => root.openChat(guid, message)
     }
 
     ConversationPage {

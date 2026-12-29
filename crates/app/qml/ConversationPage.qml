@@ -62,7 +62,33 @@ Kirigami.ScrollablePage {
         acceptedButtons: Qt.NoButton
         currentIndex: -1
 
+        /// The message just jumped to, for a moment.
+        property string found
+
+        Connections {
+            target: Backend
+            function onJump(message) {
+                list.follow = false;
+                list.found = message;
+                foundLongEnough.restart();
+                list.showFound();
+                // Again once the messages around it have their real heights.
+                Qt.callLater(list.showFound);
+            }
+        }
+        function showFound() {
+            const index = messages.indexOf(found);
+            if (index >= 0)
+                positionViewAtIndex(index, ListView.Center);
+        }
+        Timer {
+            id: foundLongEnough
+            interval: 2500
+            onTriggered: list.found = ""
+        }
+
         model: RowModel {
+            id: messages
             kind: "messages"
             Component.onCompleted: listen()
             onModelReset: {

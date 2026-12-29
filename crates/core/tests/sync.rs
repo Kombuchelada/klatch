@@ -173,6 +173,45 @@ async fn a_wrong_password_is_tried_once() {
     assert_eq!(server.refused(), 1);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn searching_finds_old_messages_and_opens_them() {
+    let server = Server::start("127.0.0.1:0").await;
+    server.add_chat(CHAT, "", &[ANA]);
+    // Further back than the first sync goes, with a page boundary inside equal timestamps.
+    let date = 1_600_000_000_000;
+    let text = "Meet me at the café <b>in</b> New York";
+    server.add_message(CHAT, "old", Some(ANA), date, text, json!({}));
+    (0..2300).for_each(|i| _ = add(&server, i));
+    let app = App::sign_in(&server, PASSWORD);
+    app.wait_for(Phase::Online);
+
+    app.engine.send(Command::Search("cafe yor".into()));
+    let hit = app.wait("the old message", |e| match e {
+        UiEvent::Chats(rows) => rows.into_iter().find(|r| !r.message.is_empty()),
+        _ => None,
+    });
+    assert_eq!((hit.guid.as_str(), hit.message.as_str()), (CHAT, "old"));
+    assert!(hit.html.contains("<b>café</b> &lt;b&gt;in"), "{}", hit.html);
+
+    app.engine.send(Command::OpenMessage {
+        chat: hit.guid,
+        message: hit.message,
+    });
+    let mut shown = Vec::new();
+    app.wait("the jump to it", |e| match e {
+        UiEvent::Conversation(c) => {
+            shown = c.rows;
+            None
+        }
+        UiEvent::Jump(guid) => {
+            assert!(shown.iter().any(|r| r.guid == guid));
+            Some(())
+        }
+        _ => None,
+    });
+    assert_eq!(shown.len(), 2301);
+}
+
 fn minutes_ago(minutes: i64) -> i64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     now.as_millis() as i64 - minutes * 60_000

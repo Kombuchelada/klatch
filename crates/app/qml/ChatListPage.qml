@@ -8,9 +8,12 @@ import io.github.kbubbles
 Kirigami.ScrollablePage {
     id: page
 
-    signal chosen(string guid)
+    /// `message` is empty, or the message to open the chat at.
+    signal chosen(string guid, string message)
 
     property string searchText
+    /// The search result last opened.
+    property string openedMessage
     signal searchRequested
 
     function focusSearch() {
@@ -68,7 +71,7 @@ Kirigami.ScrollablePage {
         Kirigami.SearchField {
             id: search
             Layout.fillWidth: true
-            placeholderText: "Search all chats…"
+            placeholderText: "Search all messages…"
             onTextChanged: {
                 page.searchText = text;
                 Backend.search(text);
@@ -82,8 +85,9 @@ Kirigami.ScrollablePage {
             }
             Keys.onDownPressed: list.forceActiveFocus()
             Keys.onReturnPressed: {
-                if (list.count > 0)
-                    page.chosen(list.itemAtIndex(0).guid);
+                const first = list.itemAtIndex(0);
+                if (first)
+                    page.chosen(first.guid, first.message);
             }
         }
 
@@ -189,7 +193,8 @@ Kirigami.ScrollablePage {
     }
 
     footer: QQC2.ToolBar {
-        visible: Backend.phase === "connecting" || Backend.phase === "syncing"
+        readonly property bool searching: page.searchText.length > 0 && Backend.searchLimit.length > 0
+        visible: searching || Backend.phase === "connecting" || Backend.phase === "syncing"
         contentItem: RowLayout {
             QQC2.BusyIndicator {
                 implicitWidth: Kirigami.Units.iconSizes.small
@@ -197,8 +202,8 @@ Kirigami.ScrollablePage {
             }
             QQC2.Label {
                 Layout.fillWidth: true
-                text: Backend.phase === "connecting" ? "Connecting…" : "Checking for new messages…"
-                elide: Text.ElideRight
+                text: page.footer.searching ? Backend.searchLimit : Backend.phase === "connecting" ? "Connecting…" : "Checking for new messages…"
+                wrapMode: Text.Wrap
             }
         }
     }
@@ -219,7 +224,7 @@ Kirigami.ScrollablePage {
             width: parent.width - Kirigami.Units.gridUnit * 2
             visible: list.count === 0 && Backend.phase === "online"
             icon.name: page.searchText ? "search-symbolic" : page.current.icon
-            text: page.searchText ? "No chats found" : page.unreadOnly ? "Nothing unread" : page.current.empty
+            text: page.searchText ? "Nothing found" : page.unreadOnly ? "Nothing unread" : page.current.empty
         }
 
         QQC2.Menu {
@@ -231,6 +236,13 @@ Kirigami.ScrollablePage {
                 icon.name: chatMenu.muted ? "notifications-symbolic" : "notifications-disabled-symbolic"
                 onTriggered: Backend.mute(chatMenu.guid, !chatMenu.muted)
             }
+        }
+
+        section.property: page.searchText ? "section" : ""
+        section.delegate: Kirigami.ListSectionHeader {
+            required property string section
+            width: ListView.view.width
+            text: section
         }
 
         delegate: Delegates.RoundedItemDelegate {
@@ -245,11 +257,16 @@ Kirigami.ScrollablePage {
             required property bool isGroup
             required property int unread
             required property bool muted
+            required property string message
+            required property string html
 
-            highlighted: Backend.chat === guid
+            highlighted: message ? page.openedMessage === message : Backend.chat === guid
             text: title
             Accessible.description: (unread > 0 ? unread + " unread. " : "") + preview
-            onClicked: page.chosen(guid)
+            onClicked: {
+                page.openedMessage = message;
+                page.chosen(guid, message);
+            }
             Keys.onReturnPressed: clicked()
 
             function showMenu() {
@@ -300,8 +317,8 @@ Kirigami.ScrollablePage {
                     RowLayout {
                         QQC2.Label {
                             Layout.fillWidth: true
-                            text: item.preview
-                            textFormat: Text.PlainText
+                            text: item.html || item.preview
+                            textFormat: item.html ? Text.StyledText : Text.PlainText
                             elide: Text.ElideRight
                             maximumLineCount: 1
                             font.pointSize: Kirigami.Theme.smallFont.pointSize
