@@ -122,7 +122,7 @@ Klatch is new. How far each part has been checked:
 | --- | --- |
 | Reading, searching and live messages | Used with a real server (BlueBubbles 1.9.12 on macOS 27) |
 | Sending | Tested against the stand-in server in this repository. **A first message to somebody new hasn't been tried through a real one** |
-| With the Private API | Reactions, replies, unsending and passing on what was read work with a real server (BlueBubbles 1.9.12 on macOS 27), and so does editing with a newer helper. **Groups have only been tested against the stand-in server. Typing isn't confirmed: the real server accepted ours, but never reported anybody else's** |
+| With the Private API | Reactions, replies, unsending and passing on what was read work with a real server (BlueBubbles 1.9.12 on macOS 27), and so do editing and seeing somebody type with a newer helper than the one it comes with. **Groups have only been tested against the stand-in server, and nobody has confirmed seeing yours when you type** |
 | Debian 13, Ubuntu 26.04, Fedora, Arch | Every build is installed on each, and signs in to the stand-in server |
 | Plasma 6 on Wayland | Where it's developed |
 | Flatpak | Signs in and syncs from its sandbox. **Its tray icon, notifications and saved password haven't been tried on a real desktop** |
