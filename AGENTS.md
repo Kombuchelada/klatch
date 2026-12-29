@@ -38,6 +38,8 @@ scripts/flatpak.sh && scripts/flatpak-check.sh
 - Spam never causes a notification, and a stranger only with a one-time code (`codes::find`).
 - Message text is untrusted, in notifications too. Only `rows::linked`, `rows::hit_row` and
   `rows::notification` produce HTML. `linked` adds links and `hit_row` bold; nothing else adds markup.
+- `docs/applets.md` is a promise to people who write applets: `Chats1` only gains things. Applets
+  get known senders only, and nothing at all until the user allows it.
 - Nothing is told by hue alone: the maintainer is colorblind, and so are some users.
 
 ## Real messages stay private

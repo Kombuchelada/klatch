@@ -25,6 +25,11 @@ pub enum Desktop {
     Show(String),
     /// Show the window, or hide it if it's in front.
     Toggle(String),
+    /// Show the window with this chat open.
+    Open {
+        chat: String,
+        token: String,
+    },
     Quit,
     /// Whether there is a tray for the icon to be in.
     Tray(bool),

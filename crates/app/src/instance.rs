@@ -6,11 +6,14 @@ use std::{collections::HashMap, sync::mpsc, thread};
 use zbus::{Connection, OwnedVariant, Variant, connection::Builder};
 
 use crate::{
+    applets::{self, Applets},
     hub::{self, Desktop},
     tray,
 };
 
 const NAME: &str = "io.github.kombuchelada.klatch";
+/// The demo's, so that applets can be tried with invented chats next to the real app.
+const DEMO: &str = "io.github.kombuchelada.klatch.Demo";
 const PATH: &str = "/io/github/kombuchelada/klatch";
 const INTERFACE: &str = "org.freedesktop.Application";
 const TOKEN: &str = "activation-token";
@@ -28,10 +31,11 @@ impl Application {
     }
 }
 
-async fn serve() -> zbus::Result<Connection> {
+async fn serve(name: &'static str, applets: Applets) -> zbus::Result<Connection> {
     Builder::session()
         .serve_at(PATH, Application)
-        .name(NAME)
+        .serve_at(PATH, applets)
+        .name(name)
         // By default a second copy would take the name away from the first.
         .allow_name_replacements(false)
         .replace_existing_names(false)
@@ -53,9 +57,7 @@ async fn show_other() -> zbus::Result<()> {
 /// running and has been told to show itself.
 pub fn claim() -> bool {
     // The demo runs next to the real app, and leaves its name and tray icon alone.
-    if std::env::var_os("KLATCH_DEMO").is_some() {
-        return true;
-    }
+    let demo = std::env::var_os("KLATCH_DEMO").is_some();
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         // Without a session bus there is no way to tell, and no reason not to start.
@@ -66,13 +68,24 @@ pub fn claim() -> bool {
             return;
         };
         runtime.block_on(async {
-            match serve().await {
-                Ok(_connection) => {
+            let news = applets::news();
+            let name = if demo { DEMO } else { NAME };
+            match serve(name, Applets::new(news.clone())).await {
+                Ok(connection) => {
                     let unread = tray::unread();
                     _ = tx.send(true);
-                    tray::run(unread).await;
+                    let icon = async {
+                        if !demo {
+                            tray::run(unread).await;
+                        }
+                    };
+                    let (result, ()) = tokio::join!(applets::run(&connection, PATH, news), icon);
+                    if let Err(e) = result {
+                        eprintln!("Applets get no more news: {e}");
+                    }
                     std::future::pending::<()>().await;
                 }
+                Err(_) if demo => _ = tx.send(true),
                 Err(zbus::Error::NameTaken) => {
                     if let Err(e) = show_other().await {
                         eprintln!("Klatch is already running, but doesn't respond: {e}");

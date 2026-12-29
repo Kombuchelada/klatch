@@ -84,6 +84,7 @@ Kirigami.ApplicationWindow {
         id: chatList
         onChosen: (guid, message) => root.openChat(guid, message)
         onNewMessage: root.askRecipient([])
+        onQuitRequested: root.quit()
     }
 
     ConversationPage {
@@ -151,6 +152,10 @@ Kirigami.ApplicationWindow {
                 root.close();
             else
                 root.bringUp(token);
+        }
+        function onOpenRequested(chat, token) {
+            root.bringUp(token);
+            root.openChat(chat);
         }
         function onQuit() {
             root.quit();

@@ -11,6 +11,7 @@ Kirigami.ScrollablePage {
     /// `message` is empty, or the message to open the chat at.
     signal chosen(string guid, string message)
     signal newMessage
+    signal quitRequested
 
     property string searchText
     /// The search result last opened.
@@ -149,6 +150,39 @@ Kirigami.ScrollablePage {
                     checked: page.unreadOnly
                     enabled: page.canBeUnread(page.view)
                     onTriggered: page.show(page.view, !page.unreadOnly)
+                }
+            }
+        }
+
+        QQC2.ToolButton {
+            id: appButton
+            icon.name: "application-menu-symbolic"
+            text: "Klatch's menu"
+            display: QQC2.AbstractButton.IconOnly
+            down: pressed || appMenu.visible
+            QQC2.ToolTip.text: text
+            QQC2.ToolTip.visible: hovered && !appMenu.visible
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+            Accessible.role: Accessible.ButtonMenu
+            onClicked: appMenu.visible ? appMenu.close() : appMenu.popup(appButton, 0, appButton.height)
+
+            QQC2.Menu {
+                id: appMenu
+                QQC2.MenuItem {
+                    text: "Allow Applets"
+                    checkable: true
+                    checked: Backend.applets
+                    onTriggered: {
+                        Backend.allowApplets(checked);
+                        if (checked)
+                            applicationWindow().showPassiveNotification("Applets and scripts can now read your chats and reply as you.", "long");
+                    }
+                }
+                QQC2.MenuSeparator {}
+                QQC2.MenuItem {
+                    text: "Quit"
+                    icon.name: "application-exit-symbolic"
+                    onTriggered: page.quitRequested()
                 }
             }
         }
