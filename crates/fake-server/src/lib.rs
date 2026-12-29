@@ -1,6 +1,7 @@
 //! A stand-in for a BlueBubbles 1.x server, for tests and for trying the app without real
 //! messages. Its filtering rules (`before` exclusive, `after` inclusive, no chats on some
-//! events) were copied from a real 1.9.12 server.
+//! events) were copied from a real 1.9.12 server, and its answers to sending from that version's
+//! source.
 
 use std::{
     collections::BTreeSet,
@@ -12,7 +13,7 @@ use axum::{
     Json, Router,
     body::Bytes,
     extract::{
-        Path, Query, Request, State, WebSocketUpgrade,
+        Multipart, Path, Query, Request, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
     http::StatusCode,
@@ -31,8 +32,30 @@ enum Push {
     Drop,
 }
 
+/// What happens to the messages the app sends.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Sending {
+    #[default]
+    Works,
+    /// Messages takes it, and says it couldn't be delivered.
+    Rejected,
+    /// Messages never confirms, so the server gives up waiting.
+    NoAnswer,
+}
+
+/// Something the app asked to send.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sent {
+    pub chat: String,
+    pub temp_guid: String,
+    /// The text, or the name of the file.
+    pub content: String,
+}
+
 #[derive(Default)]
 struct Data {
+    sending: Sending,
+    sent: Vec<Sent>,
     contacts: Vec<Value>,
     chats: Vec<Value>,
     messages: Vec<Value>,
@@ -71,6 +94,8 @@ impl Server {
             )
             .route("/api/v1/chat/query", post(chats))
             .route("/api/v1/message/query", post(messages))
+            .route("/api/v1/message/text", post(send_text))
+            .route("/api/v1/message/attachment", post(send_file))
             .route("/api/v1/message/{guid}", get(message))
             .route("/api/v1/attachment/{guid}/download", get(file))
             .route("/socket.io/", get(socket))
@@ -89,6 +114,15 @@ impl Server {
         self.lock()
             .contacts
             .push(json!({"displayName": name, "phoneNumbers": [{"address": phone}], "emails": []}));
+    }
+
+    /// `photo` is a base64 image.
+    pub fn add_photo(&self, name: &str, photo: &str) {
+        for c in &mut self.lock().contacts {
+            if c["displayName"] == name {
+                c["avatar"] = json!(photo);
+            }
+        }
     }
 
     pub fn add_chat(&self, guid: &str, name: &str, people: &[&str]) {
@@ -125,6 +159,34 @@ impl Server {
         }
         data.messages.push(message.clone());
         message
+    }
+
+    /// 0 for a known sender, 1 for an unknown one, 2 for spam.
+    pub fn set_filtered(&self, chat: &str, level: i64) {
+        for c in &mut self.lock().chats {
+            if c["guid"] == chat {
+                c["isFiltered"] = json!(level > 0);
+                c["_filtered"] = json!(level);
+            }
+        }
+    }
+
+    /// Whether the Mac considers a message unread. The API never says so on the message itself.
+    pub fn set_unread(&self, message: &str, unread: bool) {
+        for m in &mut self.lock().messages {
+            if m["guid"] == message {
+                m["_unread"] = json!(unread);
+            }
+        }
+    }
+
+    pub fn set_sending(&self, sending: Sending) {
+        self.lock().sending = sending;
+    }
+
+    /// Everything the app asked to send so far.
+    pub fn sent(&self) -> Vec<Sent> {
+        self.lock().sent.clone()
     }
 
     pub fn add_file(&self, guid: &str, mime: &'static str, content: Vec<u8>) {
@@ -185,7 +247,9 @@ async fn guard(
         }
         let path: Vec<&str> = request.uri().path().split('/').collect();
         let path = match path.as_slice() {
-            ["", "api", "v1", "message", id] if *id != "query" => "/api/v1/message/:id".into(),
+            ["", "api", "v1", "message", id] if !["query", "text", "attachment"].contains(id) => {
+                "/api/v1/message/:id".into()
+            }
             ["", "api", "v1", "attachment", _, rest] => format!("/api/v1/attachment/:id/{rest}"),
             _ => request.uri().path().to_owned(),
         };
@@ -225,11 +289,23 @@ async fn chats(State(s): State<Server>, Json(body): Json<Value>) -> Json<Value> 
 
 async fn messages(State(s): State<Server>, Json(body): Json<Value>) -> Json<Value> {
     let date = |m: &Value| m["dateCreated"].as_i64().unwrap_or(0);
-    let mut found: Vec<Value> = s
-        .lock()
+    let data = s.lock();
+    let matches = |m: &Value| match body["where"][0]["statement"].as_str() {
+        None => true,
+        Some("chat.is_filtered = 2") => data
+            .chats
+            .iter()
+            .any(|c| c["guid"] == m["chats"][0]["guid"] && c["_filtered"] == 2),
+        Some(s) if s.starts_with("message.is_read = 0 AND message.is_from_me = 0") => {
+            m["_unread"] == true
+        }
+        Some(s) => panic!("the fake server doesn't know: {s}"),
+    };
+    let mut found: Vec<Value> = data
         .messages
         .iter()
         .filter(|m| body["chatGuid"].is_null() || m["chats"][0]["guid"] == body["chatGuid"])
+        .filter(|m| matches(m))
         .filter(|m| body["before"].as_i64().is_none_or(|b| date(m) < b))
         .filter(|m| body["after"].as_i64().is_none_or(|a| date(m) >= a))
         .cloned()
@@ -239,6 +315,96 @@ async fn messages(State(s): State<Server>, Json(body): Json<Value>) -> Json<Valu
         found.reverse();
     }
     ok(window(found, &body))
+}
+
+async fn send_text(State(s): State<Server>, Json(body): Json<Value>) -> Response {
+    let field = |name: &str| body[name].as_str().unwrap_or("").to_owned();
+    if field("method") != "apple-script" {
+        return refuse("This Mac doesn't have the Private API.");
+    }
+    let sent = Sent {
+        chat: field("chatGuid"),
+        temp_guid: field("tempGuid"),
+        content: field("message"),
+    };
+    let text = sent.content.clone();
+    deliver(&s, sent, &text, json!([])).await
+}
+
+async fn send_file(State(s): State<Server>, mut form: Multipart) -> Response {
+    let mut fields = std::collections::HashMap::new();
+    let mut size = 0;
+    while let Ok(Some(field)) = form.next_field().await {
+        let name = field.name().unwrap_or("").to_owned();
+        if name == "attachment" {
+            size = field.bytes().await.map_or(0, |b| b.len());
+        } else {
+            fields.insert(name, field.text().await.unwrap_or_default());
+        }
+    }
+    let mut field = |name: &str| fields.remove(name).unwrap_or_default();
+    let sent = Sent {
+        chat: field("chatGuid"),
+        temp_guid: field("tempGuid"),
+        content: field("name"),
+    };
+    if size == 0 || sent.content.is_empty() || sent.content.contains('/') {
+        return refuse("Attachment not provided or was empty!");
+    }
+    let attachments = json!([{
+        "guid": format!("file-{}", sent.temp_guid), "transferName": sent.content,
+        "totalBytes": size,
+    }]);
+    deliver(&s, sent, "\u{fffc}", attachments).await
+}
+
+fn refuse(why: &str) -> Response {
+    let error = json!({"type": "Validation Error", "message": why});
+    let body = json!({"status": 400, "error": error});
+    (StatusCode::BAD_REQUEST, Json(body)).into_response()
+}
+
+async fn deliver(s: &Server, sent: Sent, text: &str, attachments: Value) -> Response {
+    let (sending, n) = {
+        let mut data = s.lock();
+        if sent.temp_guid.is_empty() || data.sent.iter().any(|o| o.temp_guid == sent.temp_guid) {
+            return refuse("Message is already queued to be sent!");
+        }
+        if !data.chats.iter().any(|c| c["guid"] == sent.chat.as_str()) {
+            return refuse("Chat does not exist!");
+        }
+        data.sent.push(sent.clone());
+        (data.sending, data.sent.len())
+    };
+    // Messages takes a moment, which is when a second one could overtake.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let failed = |data: Value| {
+        let error = json!({
+            "type": "iMessage Error",
+            "message": "Failed to send message! See attached message error code.",
+        });
+        let body = json!({"status": 500, "error": error, "data": data});
+        (StatusCode::INTERNAL_SERVER_ERROR, Json(body)).into_response()
+    };
+    if sending == Sending::NoAnswer {
+        return failed(Value::Null);
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
+    let error = if sending == Sending::Rejected { 22 } else { 0 };
+    let extra = json!({"attachments": attachments, "error": error});
+    let mut message = s.add_message(&sent.chat, &format!("sent-{n}"), None, now, text, extra);
+    let mut event = message.clone();
+    event["tempGuid"] = json!(sent.temp_guid);
+    if sending == Sending::Rejected {
+        s.emit("message-send-error", event);
+        return failed(message);
+    }
+    s.emit("new-message", event);
+    // The answer itself doesn't say which chat it is about.
+    message["chats"] = json!([]);
+    ok(message).into_response()
 }
 
 async fn message(State(s): State<Server>, Path(guid): Path<String>) -> Response {

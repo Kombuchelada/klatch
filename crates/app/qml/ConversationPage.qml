@@ -13,14 +13,38 @@ Kirigami.ScrollablePage {
     Kirigami.Theme.colorSet: Kirigami.Theme.View
     Kirigami.Theme.inherit: false
 
-    footer: QQC2.ToolBar {
+    function focusComposer() {
+        composer.focusText();
+    }
+    function saveDraft() {
+        composer.save();
+    }
+
+    footer: Composer {
+        id: composer
         visible: Backend.chat.length > 0
-        contentItem: QQC2.Label {
-            text: "Read-only prototype: sending isn't built yet."
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
-            opacity: 0.7
+        onSent: {
+            list.follow = true;
+            list.positionViewAtBeginning();
+        }
+    }
+
+    DropArea {
+        parent: page
+        anchors.fill: parent
+        z: 1
+        enabled: composer.visible
+        keys: ["text/uri-list"]
+        onDropped: drop => composer.addFiles(drop.urls)
+        Rectangle {
+            anchors.fill: parent
+            visible: parent.containsDrag
+            color: Qt.alpha(Kirigami.Theme.backgroundColor, 0.9)
+            Kirigami.PlaceholderMessage {
+                anchors.centerIn: parent
+                icon.name: "mail-attachment-symbolic"
+                text: "Drop to attach"
+            }
         }
     }
 

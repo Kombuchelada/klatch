@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::{
     api::ApiAttachment,
-    store::{Contact, StoredChat, StoredMessage, address_key},
+    store::{Contact, Sending, StoredChat, StoredMessage, address_key},
 };
 
 pub type Contacts = HashMap<String, Contact>;
@@ -22,6 +22,17 @@ pub struct ChatRow {
     pub avatar: String,
     pub is_group: bool,
     pub unread: i64,
+    pub muted: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Notification {
+    pub chat: String,
+    pub title: String,
+    /// HTML.
+    pub body: String,
+    pub avatar: String,
+    pub can_reply: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -44,6 +55,13 @@ pub struct MessageRow {
     pub time: String,
     pub status: String,
     pub failed: bool,
+    /// What went wrong, for the curious.
+    pub error: String,
+    /// Still on its way out.
+    pub pending: bool,
+    pub can_retry: bool,
+    /// Only exists in this app, so it can be thrown away.
+    pub can_discard: bool,
     pub reactions: String,
     pub reaction_names: String,
     pub reply_to: String,
@@ -213,7 +231,13 @@ fn summary(m: &StoredMessage) -> String {
 pub fn chat_row(chat: &StoredChat, contacts: &Contacts) -> ChatRow {
     let last = chat.last.clone().unwrap_or_default();
     let mut preview = summary(&last);
-    if last.from_me {
+    let draft = clean(&chat.draft);
+    if chat.unsent {
+        preview = "A message wasn't sent".into();
+    } else if !draft.is_empty() {
+        let draft: Vec<&str> = draft.split_whitespace().collect();
+        preview = format!("Draft: {}", draft.join(" "));
+    } else if last.from_me {
         preview = format!("You: {preview}");
     } else if chat.is_group && !last.sender.is_empty() {
         preview = format!("{}: {preview}", first_name(&last.sender, contacts));
@@ -229,6 +253,37 @@ pub fn chat_row(chat: &StoredChat, contacts: &Contacts) -> ChatRow {
         },
         is_group: chat.is_group,
         unread: chat.unread,
+        muted: chat.muted,
+    }
+}
+
+/// A notification about a new message. The body is markup, because that is what the desktop
+/// takes it for.
+pub fn notification(chat: &StoredChat, m: &StoredMessage, contacts: &Contacts) -> Notification {
+    let mut body = String::new();
+    if chat.is_group {
+        escape(&first_name(&m.sender, contacts), &mut body);
+        body.push_str(": ");
+    }
+    let text: String = summary(m).chars().take(300).collect();
+    escape(&text, &mut body);
+    Notification {
+        chat: chat.guid.clone(),
+        title: chat_title(chat, contacts),
+        body,
+        avatar: person(&m.sender, contacts).avatar,
+        can_reply: true,
+    }
+}
+
+pub fn not_sent_notification(chat: &StoredChat, contacts: &Contacts) -> Notification {
+    let mut body = String::new();
+    escape(&chat_title(chat, contacts), &mut body);
+    Notification {
+        chat: chat.guid.clone(),
+        title: "A message wasn't sent".into(),
+        body: format!("To {body}"),
+        ..Default::default()
     }
 }
 
@@ -441,6 +496,7 @@ pub fn message_rows(messages: &[StoredMessage], look: &Lookups) -> Vec<MessageRo
             text,
             time: clock(&local(m.date)),
             failed: m.error != 0,
+            can_retry: m.error != 0 && m.from_me && shown.is_empty(),
             reactions: symbols,
             reaction_names: names,
             reply_to: if m.thread.is_empty() {
@@ -497,7 +553,17 @@ pub fn message_rows(messages: &[StoredMessage], look: &Lookups) -> Vec<MessageRo
             row.last_in_run = last;
             row.day = day;
             // Only the newest message of mine says how far it got, like Messages does.
-            if row.failed {
+            if let Some(sending) = &m.sending {
+                row.pending = *sending == Sending::Pending;
+                row.failed = !row.pending;
+                row.can_retry = row.failed;
+                row.can_discard = row.failed;
+                (row.status, row.error) = match sending {
+                    Sending::Pending => ("Sending…".into(), String::new()),
+                    Sending::Failed(e) => ("Not sent".into(), e.clone()),
+                    Sending::Unconfirmed(e) => ("May not have been sent".into(), e.clone()),
+                };
+            } else if row.failed {
                 row.status = "Not delivered".into();
             } else if row.from_me && !row.is_event && !status_shown {
                 status_shown = true;

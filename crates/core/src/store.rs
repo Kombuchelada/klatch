@@ -13,8 +13,23 @@ use rusqlite::{Connection, OptionalExtension, Result, Row, named_params, params}
 
 use crate::api::{ApiAttachment, ApiChat, ApiMessage};
 
-/// 1: messages could be stored without their sender.
-const CONTENT_VERSION: i64 = 1;
+/// Changes since the first schema, applied in order. The database's `user_version` says how many
+/// it already has.
+const UPGRADES: [&str; 2] = [
+    // Messages could be stored without their sender. They are only a copy, so the next sync
+    // fetches them again; chats stay because they hold what has been read here.
+    "DELETE FROM messages; DELETE FROM meta WHERE key IN ('cursor', 'full_refresh');",
+    // Filters, drafts, muting and sending. The refresh fills in who is a known sender.
+    "ALTER TABLE chats ADD COLUMN filtered INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE chats ADD COLUMN spam INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE chats ADD COLUMN muted INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE chats ADD COLUMN draft TEXT NOT NULL DEFAULT '';
+     CREATE TABLE outbox (
+        temp_guid TEXT PRIMARY KEY, chat TEXT NOT NULL, date INTEGER NOT NULL,
+        text TEXT NOT NULL, file TEXT NOT NULL, state INTEGER NOT NULL, error TEXT NOT NULL
+     ) STRICT;
+     DELETE FROM meta WHERE key = 'full_refresh';",
+];
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -66,6 +81,39 @@ pub struct StoredMessage {
     pub reaction: String,
     /// The message this one replies to.
     pub thread: String,
+    /// Set while this is only a message from the outbox.
+    pub sending: Option<Sending>,
+}
+
+/// How far sending a message from this computer has got.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sending {
+    /// Handed to the server, or waiting for the one before it.
+    Pending,
+    /// It certainly never left.
+    Failed(String),
+    /// No answer either way. Sending again could deliver it twice.
+    Unconfirmed(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outgoing {
+    pub temp_guid: String,
+    pub chat: String,
+    pub date: i64,
+    pub text: String,
+    /// A file to send instead of text, or empty.
+    pub file: String,
+    pub state: Sending,
+}
+
+/// The same split as in Messages: strangers and spam are kept out of the main list.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Category {
+    #[default]
+    Known,
+    Unknown,
+    Spam,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -76,6 +124,12 @@ pub struct StoredChat {
     pub participants: Vec<String>,
     pub last: Option<StoredMessage>,
     pub unread: i64,
+    pub category: Category,
+    /// No notifications. Only known to this app.
+    pub muted: bool,
+    pub draft: String,
+    /// Something in the outbox needs attention.
+    pub unsent: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -107,6 +161,10 @@ fn bare_guid(target: &str) -> &str {
         .map_or_else(|| target.strip_prefix("bp:").unwrap_or(target), |(_, g)| g)
 }
 
+fn json(list: &impl serde::Serialize) -> String {
+    serde_json::to_string(list).expect("strings serialize")
+}
+
 const MESSAGE_COLUMNS: &str =
     "messages.guid, date, from_me, sender, other_handle, text, attachments, error,
     date_read, date_delivered, date_edited, date_retracted, item_type, group_action, group_title,
@@ -133,6 +191,7 @@ fn read_message(r: &Row) -> Result<StoredMessage> {
         target: r.get(16)?,
         reaction: r.get(17)?,
         thread: r.get(18)?,
+        sending: None,
     })
 }
 
@@ -142,15 +201,18 @@ impl Store {
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.pragma_update(None, "synchronous", "NORMAL")?;
         db.execute_batch(SCHEMA)?;
-        // Bumped when stored messages turn out to be wrong. They are only a copy, so the next
-        // sync fetches them again; chats stay because they hold what has been read here.
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version < CONTENT_VERSION {
-            db.execute_batch(
-                "DELETE FROM messages; DELETE FROM meta WHERE key IN ('cursor', 'full_refresh');",
-            )?;
-            db.pragma_update(None, "user_version", CONTENT_VERSION)?;
+        for (i, upgrade) in UPGRADES.iter().enumerate().skip(version as usize) {
+            db.execute_batch(&format!(
+                "BEGIN; {upgrade} PRAGMA user_version = {}; COMMIT;",
+                i + 1
+            ))?;
         }
+        // Whatever was on its way when the app stopped may or may not have arrived.
+        db.execute(
+            "UPDATE outbox SET state = 2, error = ? WHERE state = 0",
+            ["The app closed before the server answered."],
+        )?;
         Ok(Self { db })
     }
 
@@ -170,25 +232,27 @@ impl Store {
     pub fn clear(&self) -> Result<()> {
         self.db.execute_batch(
             "DELETE FROM meta; DELETE FROM chats; DELETE FROM participants; DELETE FROM handles;
-             DELETE FROM contacts; DELETE FROM messages;",
+             DELETE FROM contacts; DELETE FROM messages; DELETE FROM outbox;",
         )
     }
 
-    /// `read_until` applies to chats seen for the first time: the server doesn't report unread
-    /// state, and flagging years of history would be useless.
+    /// `read_until` applies to chats seen for the first time.
     pub fn upsert_chats(&mut self, chats: &[ApiChat], read_until: i64) -> Result<()> {
         let tx = self.db.transaction()?;
         for chat in chats {
             let name = chat.display_name.as_deref().unwrap_or("").trim();
             tx.execute(
-                "INSERT INTO chats VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (guid) DO UPDATE SET
-                 name = ?2, is_group = ?3, archived = ?4",
+                "INSERT INTO chats (guid, name, is_group, archived, last_read, filtered)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (guid) DO UPDATE SET
+                 name = ?2, is_group = ?3, archived = ?4, filtered = ?6,
+                 spam = CASE WHEN ?6 THEN spam ELSE 0 END",
                 params![
                     chat.guid,
                     name,
                     chat.style == 43,
                     chat.is_archived,
-                    read_until
+                    read_until,
+                    chat.is_filtered
                 ],
             )?;
             // Some one-to-one chats come without participants; the identifier is the address.
@@ -272,11 +336,7 @@ impl Store {
                     r.get(0)
                 })
                 .optional()?;
-            let own = m
-                .chats
-                .as_ref()
-                .and_then(|c| c.first())
-                .map(|c| c.guid.clone());
+            let own = m.chat().map(str::to_owned);
             let Some(chat) = own.or(known).or_else(|| chat.map(str::to_owned)) else {
                 continue;
             };
@@ -361,6 +421,146 @@ impl Store {
         Ok(())
     }
 
+    /// Marks exactly these chats as spam.
+    pub fn set_spam(&self, chats: &BTreeSet<String>) -> Result<()> {
+        self.db.execute(
+            "UPDATE chats SET spam = guid IN (SELECT value FROM json_each(?))",
+            [json(chats)],
+        )?;
+        Ok(())
+    }
+
+    /// Catches up with what was read on other devices. `unread` is everything the Mac considers
+    /// unread in `[from, until)`, so any other message from that time has been read, and reading a
+    /// message reads everything before it.
+    ///
+    /// Chats read only in this app stay read, except with `adopt`, which takes over the Mac's
+    /// view entirely.
+    pub fn sync_unread(
+        &mut self,
+        unread: &[ApiMessage],
+        from: i64,
+        until: i64,
+        adopt: bool,
+    ) -> Result<()> {
+        let guids = json(&unread.iter().map(|m| m.guid.as_str()).collect::<Vec<_>>());
+        let tx = self.db.transaction()?;
+        tx.execute(
+            "UPDATE chats SET last_read = max(last_read, coalesce((
+                SELECT max(date) FROM messages m WHERE m.chat = chats.guid AND from_me = 0
+                    AND item_type = 0 AND reaction = '' AND date >= ? AND date < ?
+                    AND m.guid NOT IN (SELECT value FROM json_each(?))), 0))",
+            params![from, until, guids],
+        )?;
+        if adopt {
+            let mut oldest: HashMap<&str, i64> = HashMap::new();
+            for m in unread {
+                if let (Some(chat), Some(date)) = (m.chat(), m.date_created) {
+                    let d = oldest.entry(chat).or_insert(date);
+                    *d = date.min(*d);
+                }
+            }
+            for (chat, date) in oldest {
+                tx.execute(
+                    "UPDATE chats SET last_read = max(?2, coalesce((
+                        SELECT max(date) FROM messages m WHERE m.chat = ?1 AND item_type = 0
+                            AND reaction = '' AND m.guid NOT IN (SELECT value FROM json_each(?3))
+                        ), 0)) WHERE guid = ?1",
+                    params![chat, date - 1, guids],
+                )?;
+            }
+        }
+        tx.commit()
+    }
+
+    pub fn set_muted(&self, chat: &str, muted: bool) -> Result<()> {
+        self.db.execute(
+            "UPDATE chats SET muted = ? WHERE guid = ?",
+            params![muted, chat],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_draft(&self, chat: &str, draft: &str) -> Result<()> {
+        self.db.execute(
+            "UPDATE chats SET draft = ? WHERE guid = ?",
+            params![draft, chat],
+        )?;
+        Ok(())
+    }
+
+    /// Adds to the outbox, or records how sending something in it went.
+    pub fn put_outgoing(&self, o: &Outgoing) -> Result<()> {
+        let (state, error) = match &o.state {
+            Sending::Pending => (0, ""),
+            Sending::Failed(e) => (1, e.as_str()),
+            Sending::Unconfirmed(e) => (2, e.as_str()),
+        };
+        self.db.execute(
+            "INSERT INTO outbox VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (temp_guid) DO UPDATE SET date = ?3, state = ?6, error = ?7",
+            params![o.temp_guid, o.chat, o.date, o.text, o.file, state, error],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_outgoing(&self, temp_guid: &str) -> Result<()> {
+        self.db
+            .execute("DELETE FROM outbox WHERE temp_guid = ?", [temp_guid])?;
+        Ok(())
+    }
+
+    /// Forgets something that wasn't sent. What is on its way can't be called back.
+    pub fn discard_outgoing(&self, temp_guid: &str) -> Result<()> {
+        self.db.execute(
+            "DELETE FROM outbox WHERE temp_guid = ? AND state != 0",
+            [temp_guid],
+        )?;
+        Ok(())
+    }
+
+    /// Whether the Mac has a message with this text from this chat, sent at `date` or later.
+    pub fn sent_since(&self, chat: &str, date: i64, text: &str) -> Result<bool> {
+        self.db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM messages WHERE chat = ? AND date >= ? AND from_me = 1
+                AND error = 0 AND trim(text) = ?)",
+            params![chat, date, text],
+            |r| r.get(0),
+        )
+    }
+
+    /// What is waiting or stuck for a chat, in the order it was written.
+    pub fn outbox(&self, chat: &str) -> Result<Vec<Outgoing>> {
+        let mut q = self.db.prepare_cached(
+            "SELECT temp_guid, chat, date, text, file, state, error FROM outbox
+             WHERE chat = ? ORDER BY rowid",
+        )?;
+        q.query_map([chat], |r| {
+            Ok(Outgoing {
+                temp_guid: r.get(0)?,
+                chat: r.get(1)?,
+                date: r.get(2)?,
+                text: r.get(3)?,
+                file: r.get(4)?,
+                state: match r.get(5)? {
+                    0 => Sending::Pending,
+                    1 => Sending::Failed(r.get(6)?),
+                    _ => Sending::Unconfirmed(r.get(6)?),
+                },
+            })
+        })?
+        .collect()
+    }
+
+    /// Whether this is a chat with a known sender. Not so for chats that aren't stored yet.
+    pub fn is_known(&self, guid: &str) -> Result<bool> {
+        self.db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM chats WHERE guid = ? AND filtered = 0)",
+            [guid],
+            |r| r.get(0),
+        )
+    }
+
     pub fn has_chat(&self, guid: &str) -> Result<bool> {
         self.db.query_row(
             "SELECT EXISTS (SELECT 1 FROM chats WHERE guid = ?)",
@@ -408,7 +608,9 @@ impl Store {
         let mut q = self.db.prepare_cached(&format!(
             "SELECT {MESSAGE_COLUMNS}, chats.guid, chats.name, is_group,
                 (SELECT count(*) FROM messages u WHERE u.chat = chats.guid AND u.date > last_read
-                    AND u.from_me = 0 AND u.date_read IS NULL AND u.item_type = 0 AND u.reaction = '')
+                    AND u.from_me = 0 AND u.date_read IS NULL AND u.item_type = 0 AND u.reaction = ''),
+                filtered, spam, muted, draft,
+                EXISTS (SELECT 1 FROM outbox o WHERE o.chat = chats.guid AND o.state != 0)
              FROM chats JOIN messages ON messages.guid = (
                 SELECT guid FROM messages l WHERE l.chat = chats.guid
                 ORDER BY l.item_type = 0 AND l.reaction = '' DESC, l.date DESC, l.server_rowid DESC LIMIT 1)
@@ -423,6 +625,14 @@ impl Store {
                 is_group: r.get(21)?,
                 last: Some(read_message(r)?),
                 unread: r.get(22)?,
+                category: match (r.get(23)?, r.get(24)?) {
+                    (_, true) => Category::Spam,
+                    (true, false) => Category::Unknown,
+                    (false, false) => Category::Known,
+                },
+                muted: r.get(25)?,
+                draft: r.get(26)?,
+                unsent: r.get(27)?,
             })
         })?
         .collect()

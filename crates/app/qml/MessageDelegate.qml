@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as QQC2
 import org.kde.kirigami as Kirigami
-import org.kde.kirigamiaddons.components as Components
 import io.github.kbubbles
 
 Item {
@@ -26,6 +25,10 @@ Item {
     required property string reactionNames
     required property string replyTo
     required property string attachments
+    required property string error
+    required property bool pending
+    required property bool canRetry
+    required property bool canDiscard
 
     readonly property bool inGroup: sender.length > 0
     readonly property int avatarSpace: inGroup ? Kirigami.Units.iconSizes.medium + Kirigami.Units.largeSpacing : 0
@@ -82,14 +85,14 @@ Item {
             Layout.topMargin: root.firstInRun && !root.inGroup ? Kirigami.Units.largeSpacing : 0
             spacing: Kirigami.Units.largeSpacing
 
-            Components.Avatar {
+            ContactAvatar {
                 visible: root.inGroup
                 opacity: root.lastInRun ? 1 : 0
                 Layout.alignment: Qt.AlignBottom
                 implicitWidth: Kirigami.Units.iconSizes.medium
                 implicitHeight: implicitWidth
                 name: root.sender
-                source: root.avatar ? "file://" + root.avatar : ""
+                photo: root.avatar
             }
 
             Item {
@@ -100,6 +103,7 @@ Item {
             ColumnLayout {
                 spacing: Kirigami.Units.smallSpacing / 2
                 Layout.maximumWidth: root.maxBubble
+                opacity: root.pending ? 0.6 : 1
 
                 Repeater {
                     model: root.attachments ? JSON.parse(root.attachments) : []
@@ -206,6 +210,25 @@ Item {
                         font.pointSize: Kirigami.Theme.smallFont.pointSize
                         font.weight: root.failed ? Font.Bold : Font.Normal
                         opacity: root.failed ? 1 : 0.6
+                        HoverHandler {
+                            id: statusHover
+                        }
+                        QQC2.ToolTip.text: root.error
+                        QQC2.ToolTip.visible: root.error.length > 0 && statusHover.hovered
+                    }
+                    QQC2.ToolButton {
+                        visible: root.canRetry
+                        text: "Send again"
+                        icon.name: "view-refresh-symbolic"
+                        font: Kirigami.Theme.smallFont
+                        onClicked: Backend.resend(root.guid)
+                    }
+                    QQC2.ToolButton {
+                        visible: root.canDiscard
+                        text: "Discard"
+                        icon.name: "edit-delete-symbolic"
+                        font: Kirigami.Theme.smallFont
+                        onClicked: Backend.discard(root.guid)
                     }
                 }
             }

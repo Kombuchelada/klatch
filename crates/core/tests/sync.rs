@@ -2,14 +2,15 @@
 
 use std::{
     sync::mpsc::{Receiver, channel},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use kbubbles_core::{
     config::Paths,
-    engine::{Command, Conversation, Handle, Phase, UiEvent, spawn},
+    engine::{Command, Conversation, Handle, Phase, UiEvent, View, spawn},
+    rows::MessageRow,
 };
-use kbubbles_fake_server::{PASSWORD, Server};
+use kbubbles_fake_server::{PASSWORD, Sending, Server};
 use serde_json::json;
 
 const CHAT: &str = "any;-;+15550100001";
@@ -140,7 +141,7 @@ async fn nothing_is_missed_or_repeated_across_a_dropped_connection() {
     sorted.sort_by_key(|t| t.trim_start_matches("message ").parse::<i64>().unwrap());
     assert_eq!(sorted, numbered(0..1901));
 
-    // The promise that this version only reads: nothing else was ever asked of the server.
+    // Reading only reads: above all, the server is never told that something was read.
     let allowed = [
         "GET /api/v1/contact",
         "GET /api/v1/server/info",
@@ -170,4 +171,161 @@ async fn a_wrong_password_is_tried_once() {
     // Longer than the first two reconnect delays. The real server blocks repeated attempts.
     tokio::time::sleep(Duration::from_secs(4)).await;
     assert_eq!(server.refused(), 1);
+}
+
+fn minutes_ago(minutes: i64) -> i64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    now.as_millis() as i64 - minutes * 60_000
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_written_is_sent_once_and_in_order() {
+    let server = Server::start("127.0.0.1:0").await;
+    server.add_chat(CHAT, "", &[ANA]);
+    server.add_message(CHAT, "m0", Some(ANA), minutes_ago(9), "hi", json!({}));
+    let app = App::sign_in(&server, PASSWORD);
+    app.wait_for(Phase::Online);
+    app.engine.send(Command::OpenChat(CHAT.into()));
+    let send = |text: &str, files| {
+        app.engine.send(Command::Send {
+            chat: CHAT.into(),
+            text: text.into(),
+            files,
+        });
+    };
+    let sent = || -> Vec<String> { server.sent().into_iter().map(|s| s.content).collect() };
+    // My messages, oldest first, once `count` of them have settled.
+    let settled = |count: usize| -> Vec<MessageRow> {
+        app.wait(&format!("{count} settled messages"), |e| match e {
+            UiEvent::Conversation(c) => {
+                let mine: Vec<_> = c.rows.into_iter().rev().filter(|r| r.from_me).collect();
+                (mine.len() == count && mine.iter().all(|r| !r.pending)).then_some(mine)
+            }
+            _ => None,
+        })
+    };
+
+    // Written faster than they can be sent.
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a note.txt");
+    std::fs::write(&file, "remember the milk").unwrap();
+    send("one", vec![file]);
+    send("two", vec![]);
+    let rows = settled(3);
+    assert_eq!(sent(), ["a note.txt", "one", "two"]);
+    assert!(rows.iter().all(|r| !r.failed), "{rows:?}");
+
+    // Without an answer it may still have been sent, so it must not go out again by itself.
+    server.set_sending(Sending::NoAnswer);
+    send("three", vec![]);
+    let rows = settled(4);
+    assert!(rows[3].failed && rows[3].can_retry);
+    server.set_offline(true);
+    app.wait_for(Phase::Offline);
+    let late = server.add_message(CHAT, "m3", None, minutes_ago(0), "three", json!({}));
+    assert_eq!(sent().len(), 4);
+    server.set_offline(false);
+    app.engine.send(Command::Retry);
+    app.wait("the late message settling it", |e| match e {
+        UiEvent::Conversation(c) => (c.rows[0].guid == late["guid"]
+            && c.rows.iter().filter(|r| r.text == "three").count() == 1)
+            .then_some(()),
+        _ => None,
+    });
+    app.wait_for(Phase::Online);
+
+    // Asking for another try sends it again.
+    server.set_sending(Sending::Rejected);
+    send("four", vec![]);
+    let rows = settled(5);
+    assert!(rows[4].failed);
+    server.set_sending(Sending::Works);
+    app.engine.send(Command::Resend(rows[4].guid.clone()));
+    let rows = settled(6);
+    assert!(rows[5].text == "four" && !rows[5].failed);
+    assert_eq!(
+        sent(),
+        ["a note.txt", "one", "two", "three", "four", "four"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn strangers_and_spam_stay_out_of_the_way() {
+    let server = Server::start("127.0.0.1:0").await;
+    let chats = ["friend", "muted", "stranger", "spam"].map(|n| format!("any;-;{n}@example.com"));
+    let [friend, muted, stranger, spam] = &chats;
+    for (chat, level) in [(friend, 0), (muted, 0), (stranger, 1), (spam, 2)] {
+        let from = chat.trim_start_matches("any;-;");
+        server.add_chat(chat, "", &[from]);
+        server.set_filtered(chat, level);
+        server.add_message(chat, chat, Some(from), minutes_ago(90), "hello", json!({}));
+    }
+    // Unread on the Mac since before this app was first started.
+    server.set_unread(friend, true);
+    server.set_unread(muted, true);
+    server.set_unread(spam, true);
+
+    let app = App::sign_in(&server, PASSWORD);
+    app.wait_for(Phase::Online);
+    app.engine.send(Command::Draft {
+        chat: muted.clone(),
+        text: "Dear".into(),
+    });
+    for (view, expected) in [
+        (View::Unread, vec![friend, muted]),
+        (View::Unknown, vec![stranger]),
+        (View::Spam, vec![spam]),
+        (View::Drafts, vec![muted]),
+        (View::Messages, vec![friend, muted]),
+    ] {
+        app.engine.send(Command::View(view));
+        app.wait(&format!("{expected:?} as {view:?}"), |e| match e {
+            UiEvent::Chats(rows) => {
+                let mut listed: Vec<_> = rows.iter().map(|r| &r.guid).collect();
+                listed.sort();
+                (listed == expected).then_some(())
+            }
+            _ => None,
+        });
+    }
+
+    app.engine.send(Command::Mute {
+        chat: muted.clone(),
+        muted: true,
+    });
+    let arrive = |chat: &str, id: &str, text: &str| {
+        let from = chat.trim_start_matches("any;-;");
+        let m = server.add_message(chat, id, Some(from), minutes_ago(2), text, json!({}));
+        server.set_unread(id, true);
+        server.emit("new-message", m.clone());
+        m
+    };
+    arrive(stranger, "n1", "You won");
+    arrive(spam, "n2", "You won");
+    arrive(muted, "n3", "psst");
+    let lunch = arrive(friend, "n4", "<b>Lunch?</b>");
+    server.emit("new-message", lunch);
+    arrive(friend, "n5", "12:30");
+    let mut bodies = Vec::new();
+    while bodies.last().is_none_or(|b| b != "12:30") {
+        bodies.push(app.wait("a notification", |e| match e {
+            UiEvent::Notify(n) => Some(n.body),
+            _ => None,
+        }));
+    }
+    assert_eq!(bodies, ["&lt;b&gt;Lunch?&lt;/b&gt;", "12:30"]);
+
+    // Read on the phone while this app was offline.
+    server.set_offline(true);
+    app.wait_for(Phase::Offline);
+    for m in [friend, "n4", "n5"] {
+        server.set_unread(m, false);
+    }
+    server.set_offline(false);
+    app.engine.send(Command::Retry);
+    let read = app.wait("the notification going away", |e| match e {
+        UiEvent::Dismiss(chat) => Some(chat),
+        _ => None,
+    });
+    assert_eq!(&read, friend);
 }

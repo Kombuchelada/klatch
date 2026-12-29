@@ -3,7 +3,6 @@ import QtQuick.Layouts
 import QtQuick.Controls as QQC2
 import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.delegates as Delegates
-import org.kde.kirigamiaddons.components as Components
 import io.github.kbubbles
 
 Kirigami.ScrollablePage {
@@ -18,38 +17,149 @@ Kirigami.ScrollablePage {
         searchRequested();
     }
 
-    title: "Chats"
-    titleDelegate: Kirigami.SearchField {
-        id: search
-        Layout.fillWidth: true
-        placeholderText: "Search chats…"
-        onTextChanged: {
-            page.searchText = text;
-            Backend.setFilter(text);
+    property string view: "messages"
+    onViewChanged: Backend.setView(view)
+
+    readonly property list<var> views: [
+        {
+            id: "messages",
+            name: "Messages",
+            icon: "dialog-messages",
+            count: Backend.unreadMessages,
+            empty: "No chats yet"
+        },
+        {
+            id: "unread",
+            name: "Unread",
+            icon: "mail-unread-symbolic",
+            count: Backend.unreadAll,
+            empty: "Nothing unread"
+        },
+        {
+            id: "drafts",
+            name: "Drafts",
+            icon: "document-edit-symbolic",
+            count: Backend.drafts,
+            empty: "No drafts"
+        },
+        {
+            id: "unknown",
+            name: "Unknown Senders",
+            icon: "question-symbolic",
+            count: Backend.unreadUnknown,
+            empty: "No unknown senders"
+        },
+        {
+            id: "spam",
+            name: "Spam",
+            icon: "mail-mark-junk-symbolic",
+            count: Backend.unreadSpam,
+            empty: "No spam"
         }
-        Connections {
-            target: page
-            function onSearchRequested() {
-                search.forceActiveFocus();
-                search.selectAll();
+    ]
+    readonly property var current: views.find(v => v.id === view)
+
+    title: "Chats"
+    titleDelegate: RowLayout {
+        Layout.fillWidth: true
+        spacing: Kirigami.Units.smallSpacing
+
+        Kirigami.SearchField {
+            id: search
+            Layout.fillWidth: true
+            placeholderText: "Search all chats…"
+            onTextChanged: {
+                page.searchText = text;
+                Backend.search(text);
+            }
+            Connections {
+                target: page
+                function onSearchRequested() {
+                    search.forceActiveFocus();
+                    search.selectAll();
+                }
+            }
+            Keys.onDownPressed: list.forceActiveFocus()
+            Keys.onReturnPressed: {
+                if (list.count > 0)
+                    page.chosen(list.itemAtIndex(0).guid);
             }
         }
-        Keys.onDownPressed: list.forceActiveFocus()
-        Keys.onReturnPressed: {
-            if (list.count > 0)
-                page.chosen(list.itemAtIndex(0).guid);
+
+        QQC2.ToolButton {
+            id: filterButton
+            icon.name: "view-filter-symbolic"
+            text: "Filter chats"
+            display: QQC2.AbstractButton.IconOnly
+            checked: page.view !== "messages"
+            down: pressed || menu.visible
+            QQC2.ToolTip.text: text
+            QQC2.ToolTip.visible: hovered && !menu.visible
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+            Accessible.role: Accessible.ButtonMenu
+            onClicked: menu.visible ? menu.close() : menu.popup(filterButton, 0, filterButton.height)
+
+            QQC2.Menu {
+                id: menu
+                Repeater {
+                    model: page.views
+                    QQC2.MenuItem {
+                        required property var modelData
+                        text: modelData.name + (modelData.count > 0 ? " (" + modelData.count + ")" : "")
+                        icon.name: modelData.icon
+                        checkable: true
+                        autoExclusive: true
+                        checked: page.view === modelData.id
+                        onTriggered: page.view = modelData.id
+                    }
+                }
+            }
         }
     }
 
-    header: Kirigami.InlineMessage {
-        position: Kirigami.InlineMessage.Position.Header
-        visible: Backend.phase === "offline" || Backend.detail.length > 0 && Backend.phase === "syncing"
-        type: Kirigami.MessageType.Warning
-        text: (Backend.phase === "offline" ? "Offline. " : "Sync problem. ") + Backend.detail
-        actions: Kirigami.Action {
-            text: "Retry"
-            icon.name: "view-refresh-symbolic"
-            onTriggered: Backend.retry()
+    header: ColumnLayout {
+        spacing: 0
+
+        Kirigami.InlineMessage {
+            Layout.fillWidth: true
+            position: Kirigami.InlineMessage.Position.Header
+            visible: Backend.phase === "offline" || Backend.detail.length > 0 && Backend.phase === "syncing"
+            type: Kirigami.MessageType.Warning
+            text: (Backend.phase === "offline" ? "Offline. " : "Sync problem. ") + Backend.detail
+            actions: Kirigami.Action {
+                text: "Retry"
+                icon.name: "view-refresh-symbolic"
+                onTriggered: Backend.retry()
+            }
+        }
+
+        // Says which chats these are, so nobody wonders where the others went.
+        QQC2.ToolBar {
+            Layout.fillWidth: true
+            visible: page.view !== "messages" && page.searchText.length === 0
+            contentItem: RowLayout {
+                Kirigami.Icon {
+                    Layout.leftMargin: Kirigami.Units.smallSpacing
+                    source: page.current.icon
+                    implicitWidth: Kirigami.Units.iconSizes.small
+                    implicitHeight: implicitWidth
+                }
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    text: page.current.name
+                    font.weight: Font.Bold
+                    elide: Text.ElideRight
+                }
+                QQC2.ToolButton {
+                    icon.name: "window-close-symbolic"
+                    text: "Back to all messages"
+                    display: QQC2.AbstractButton.IconOnly
+                    QQC2.ToolTip.text: text
+                    QQC2.ToolTip.visible: hovered
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    onClicked: page.view = "messages"
+                }
+            }
         }
     }
 
@@ -83,8 +193,19 @@ Kirigami.ScrollablePage {
             anchors.centerIn: parent
             width: parent.width - Kirigami.Units.gridUnit * 2
             visible: list.count === 0 && Backend.phase === "online"
-            icon.name: "search-symbolic"
-            text: page.searchText ? "No chats found" : "No chats yet"
+            icon.name: page.searchText ? "search-symbolic" : page.current.icon
+            text: page.searchText ? "No chats found" : page.current.empty
+        }
+
+        QQC2.Menu {
+            id: chatMenu
+            property string guid
+            property bool muted
+            QQC2.MenuItem {
+                text: chatMenu.muted ? "Unmute notifications" : "Mute notifications"
+                icon.name: chatMenu.muted ? "notifications-symbolic" : "notifications-disabled-symbolic"
+                onTriggered: Backend.mute(chatMenu.guid, !chatMenu.muted)
+            }
         }
 
         delegate: Delegates.RoundedItemDelegate {
@@ -98,6 +219,7 @@ Kirigami.ScrollablePage {
             required property string avatar
             required property bool isGroup
             required property int unread
+            required property bool muted
 
             highlighted: Backend.chat === guid
             text: title
@@ -105,20 +227,26 @@ Kirigami.ScrollablePage {
             onClicked: page.chosen(guid)
             Keys.onReturnPressed: clicked()
 
+            function showMenu() {
+                chatMenu.guid = guid;
+                chatMenu.muted = muted;
+                chatMenu.popup();
+            }
+            Keys.onMenuPressed: showMenu()
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                onTapped: item.showMenu()
+            }
+
             contentItem: RowLayout {
                 spacing: Kirigami.Units.largeSpacing
 
-                Components.Avatar {
-                    readonly property bool plain: item.isGroup || /^[(+\d]/.test(item.title)
-
+                ContactAvatar {
                     implicitWidth: Kirigami.Units.iconSizes.medium + Kirigami.Units.smallSpacing
                     implicitHeight: implicitWidth
                     name: item.title
-                    source: item.avatar ? "file://" + item.avatar : ""
-                    // Some of the colours picked from names leave the icon invisible.
-                    color: plain ? Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.35) : Components.NameUtils.colorsFromString(item.title)
-                    iconSource: item.isGroup ? "system-users-symbolic" : "user-symbolic"
-                    initialsMode: plain ? Components.Avatar.InitialsMode.UseIcon : Components.Avatar.InitialsMode.UseInitials
+                    photo: item.avatar
+                    isGroup: item.isGroup
                 }
 
                 ColumnLayout {
@@ -130,6 +258,13 @@ Kirigami.ScrollablePage {
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
                             font.weight: item.unread > 0 ? Font.Bold : Font.Normal
+                        }
+                        Kirigami.Icon {
+                            visible: item.muted
+                            source: "notifications-disabled-symbolic"
+                            implicitWidth: Kirigami.Units.iconSizes.small
+                            implicitHeight: implicitWidth
+                            opacity: 0.7
                         }
                         QQC2.Label {
                             text: item.time
