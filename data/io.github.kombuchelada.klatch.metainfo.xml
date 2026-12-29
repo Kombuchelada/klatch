@@ -13,7 +13,7 @@
     <ul>
       <li>Read, search and send messages, photos and files</li>
       <li>Search every message you have, not only the recent ones</li>
-      <li>Get notifications you can answer, for people you know only</li>
+      <li>Get notifications you can answer, for people you know only, and copy one-time codes from them</li>
       <li>Keep unknown senders and spam in lists of their own</li>
       <li>Select, copy, forward and bookmark messages</li>
     </ul>
@@ -50,6 +50,7 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="0.1.2" date="2026-12-29"/>
     <release version="0.1.1" date="2026-12-29"/>
     <release version="0.1.0" date="2026-12-29"/>
   </releases>

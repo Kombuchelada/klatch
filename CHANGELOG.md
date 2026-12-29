@@ -1,9 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [0.1.2] - 2026-12-29
 
 - Voice messages play inside the conversation. Those recorded on an iPhone used to look like any other file.
 - GIFs move.
+- One-time codes: a button on the notification and an entry in the message's menu copy just the code. A code also gets a notification if it comes from an unknown sender.
 
 ## [0.1.1] - 2026-12-29
 

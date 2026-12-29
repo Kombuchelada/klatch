@@ -46,6 +46,7 @@ Kirigami.ScrollablePage {
     function showMenu(delegate, link) {
         menu.message = delegate.guid;
         menu.text = delegate.selectedText || delegate.body;
+        menu.code = Backend.codeIn(delegate.body);
         menu.partial = delegate.selectedText.length > 0;
         menu.link = link;
         menu.bookmarked = delegate.bookmarked;
@@ -80,6 +81,7 @@ Kirigami.ScrollablePage {
         property string message
         property string text
         property bool partial
+        property string code
         property string link
         property bool bookmarked
         /// Not still on its way or stuck here.
@@ -96,6 +98,12 @@ Kirigami.ScrollablePage {
             icon.name: "edit-copy-symbolic"
             enabled: menu.text.length > 0
             onTriggered: page.copy(menu.text)
+        }
+        Entry {
+            text: "Copy Code " + menu.code
+            icon.name: "edit-copy-symbolic"
+            visible: menu.code.length > 0 && !menu.partial
+            onTriggered: page.copy(menu.code)
         }
         Entry {
             text: "Copy Link"

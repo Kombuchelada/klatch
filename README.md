@@ -36,7 +36,7 @@ on the inside. A *klatch* is what you have over coffee: an informal chat.
   see its details or delete it, one at a time or several at once.
 - **Strangers stay out of the way.** People you know, unknown senders and spam each have a list of
   their own, with a switch for unread. Only people you know cause notifications, which you can
-  answer on the spot.
+  answer on the spot. The exception is a one-time code, which comes with a button to copy it.
 - **Never sends twice.** If the server doesn't say whether a message went out, Klatch says so and
   leaves the choice to you.
 - **Usable without telling colors apart.** Unread is bold with a count, a failed message says so

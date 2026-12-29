@@ -32,7 +32,7 @@ scripts/flatpak.sh && scripts/flatpak-check.sh
 - Nothing is ever sent twice without the user asking. The server can fail to answer about a message
   that did go out, so such a message is marked "may not have been sent" and left alone.
 - An address is only completed when it is certain whom it reaches. Anything else isn't offered.
-- Strangers and spam never cause notifications.
+- Spam never causes a notification, and a stranger only with a one-time code (`codes::find`).
 - Message text is untrusted, in notifications too. Only `rows::linked`, `rows::hit_row` and
   `rows::notification` produce HTML. `linked` adds links and `hit_row` bold; nothing else adds markup.
 - Nothing is told by hue alone: the maintainer is colorblind, and so are some users.
@@ -50,6 +50,8 @@ scripts/flatpak.sh && scripts/flatpak-check.sh
 - One binary, built on Debian 13, runs everywhere. So the interface may only use what Qt 6.8 and
   Kirigami 6.13 have, or has to check first: a property that doesn't exist keeps the window from
   opening. `scripts/linux-packages-check.sh` finds that out.
+- A property typed as one of our own QML components makes Qt's compiler call a private function,
+  and the app doesn't start on Fedora. Such a property is a `var`.
 - A QML module the interface imports is a dependency in `packaging/linux/nfpm.yaml`, three times.
 - The version is written once, in `Cargo.toml`.
 - macOS 26 and later give every chat an id that starts with `any;`. `iMessage;` and `SMS;` ids are

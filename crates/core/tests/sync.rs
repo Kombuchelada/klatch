@@ -361,19 +361,26 @@ async fn strangers_and_spam_stay_out_of_the_way() {
         m
     };
     arrive(stranger, "n1", "You won");
-    arrive(spam, "n2", "You won");
+    arrive(spam, "n2", "Your code is 482913");
     arrive(muted, "n3", "psst");
     let lunch = arrive(friend, "n4", "<b>Lunch?</b>");
     server.emit("new-message", lunch);
+    // The one thing worth hearing from a stranger.
+    arrive(stranger, "n6", "Your code is 482913");
     arrive(friend, "n5", "12:30");
-    let mut bodies = Vec::new();
-    while bodies.last().is_none_or(|b| b != "12:30") {
-        bodies.push(app.wait("a notification", |e| match e {
-            UiEvent::Notify(n) => Some(n.body),
+    let mut heard: Vec<(String, String, bool)> = Vec::new();
+    while heard.last().is_none_or(|(b, ..)| b != "12:30") {
+        heard.push(app.wait("a notification", |e| match e {
+            UiEvent::Notify(n) => Some((n.body, n.code, n.can_reply)),
             _ => None,
         }));
     }
-    assert_eq!(bodies, ["&lt;b&gt;Lunch?&lt;/b&gt;", "12:30"]);
+    let expected = [
+        ("&lt;b&gt;Lunch?&lt;/b&gt;", "", true),
+        ("Your code is 482913", "482913", false),
+        ("12:30", "", true),
+    ];
+    assert_eq!(heard, expected.map(|(b, c, r)| (b.into(), c.into(), r)));
 
     // Read on the phone while this app was offline.
     server.set_offline(true);

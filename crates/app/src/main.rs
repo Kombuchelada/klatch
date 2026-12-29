@@ -1,4 +1,7 @@
+// Its `notify` signal; the bridge itself takes no such attribute.
+#[allow(clippy::too_many_arguments)]
 mod backend;
+mod clipboard;
 mod hub;
 mod instance;
 mod row_model;

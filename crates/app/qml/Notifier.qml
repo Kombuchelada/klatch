@@ -18,12 +18,13 @@ QtObject {
 
     readonly property Connections connections: Connections {
         target: Backend
-        function onNotify(chat, title, body, avatar, canReply) {
+        function onNotify(chat, title, body, avatar, code, canReply) {
             root.close(chat);
             const n = component.createObject(root, {
                 chat,
                 title,
-                text: body
+                text: body,
+                code
             });
             // Just reading this property adds the reply field.
             if (canReply) {
@@ -39,6 +40,10 @@ QtObject {
         function onDismiss(chat) {
             root.close(chat);
         }
+        // The next best thing: the message, with the code in its menu.
+        function onCodeNotCopied(chat, token) {
+            root.opened(chat, token);
+        }
     }
 
     readonly property Component component: Component {
@@ -46,6 +51,7 @@ QtObject {
             id: notification
 
             required property string chat
+            required property string code
 
             componentName: "klatch"
             eventId: "message"
@@ -54,6 +60,12 @@ QtObject {
                 label: "Open"
                 onActivated: root.opened(notification.chat, notification.xdgActivationToken)
             }
+
+            readonly property NotificationAction copyAction: NotificationAction {
+                label: "Copy " + notification.code
+                onActivated: Backend.copyCode(notification.code, notification.chat, notification.xdgActivationToken)
+            }
+            actions: code ? [copyAction] : []
 
             onClosed: {
                 if (root.showing[chat] === this)

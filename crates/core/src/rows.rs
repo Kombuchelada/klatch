@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::{
     api::ApiAttachment,
+    codes,
     store::{
         Category, Contact, Hit, MATCH_END, MATCH_START, Sending, StoredChat, StoredMessage,
         address_key, full_address,
@@ -51,6 +52,8 @@ pub struct Notification {
     /// HTML.
     pub body: String,
     pub avatar: String,
+    /// The one-time code in it, for copying.
+    pub code: String,
     pub can_reply: bool,
 }
 
@@ -460,7 +463,9 @@ pub fn notification(chat: &StoredChat, m: &StoredMessage, contacts: &Contacts) -
         title: chat_title(chat, contacts),
         body,
         avatar: person(&m.sender, contacts).avatar,
-        can_reply: true,
+        code: codes::find(&m.text).unwrap_or_default(),
+        // A stranger only gets a notification for a code, and that wants no answer.
+        can_reply: chat.category == Category::Known,
     }
 }
 

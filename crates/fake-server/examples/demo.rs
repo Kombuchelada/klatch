@@ -144,7 +144,8 @@ fn voice(seconds: u32) -> Vec<u8> {
     out
 }
 
-const LIVE: [&str; 5] = [
+const LIVE: [&str; 6] = [
+    "The door code is 4821, the owner says",
     "Has anybody seen the tent pegs?",
     "Found them",
     "These are not our tent pegs",
