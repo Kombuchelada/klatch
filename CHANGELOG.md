@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.1.4] - 2026-12-29
 
 - Applets for any desktop, and scripts, can list recent chats, open them and reply over D-Bus. It's off until you turn on "Allow Applets" in the new menu above the list of chats. [How to write one](https://github.com/Kombuchelada/klatch/blob/main/docs/applets.md).
 - Klatch can be quit from that menu, for desktops without a tray.
