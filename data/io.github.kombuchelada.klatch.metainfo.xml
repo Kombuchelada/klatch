@@ -41,6 +41,10 @@
       <caption>Searching every message</caption>
       <image>https://kombuchelada.github.io/klatch/images/search-light.png</image>
     </screenshot>
+    <screenshot>
+      <caption>Reactions, replies, editing and unsending, if the server has the Private API</caption>
+      <image>https://kombuchelada.github.io/klatch/images/actions-light.png</image>
+    </screenshot>
   </screenshots>
   <content_rating type="oars-1.1">
     <content_attribute id="social-chat">intense</content_attribute>
@@ -50,6 +54,7 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="0.1.3" date="2026-12-29"/>
     <release version="0.1.2" date="2026-12-29"/>
     <release version="0.1.1" date="2026-12-29"/>
     <release version="0.1.0" date="2026-12-29"/>

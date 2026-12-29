@@ -6,6 +6,7 @@ use std::{
 };
 
 use klatch_core::{
+    api::Act,
     config::Paths,
     engine::{Command, Conversation, Handle, Phase, UiEvent, View, spawn},
     rows::MessageRow,
@@ -233,6 +234,7 @@ async fn what_is_written_is_sent_once_and_in_order() {
             text: text.into(),
             files,
             sms: false,
+            reply_to: String::new(),
         });
     };
     let sent = || -> Vec<String> { server.sent().into_iter().map(|s| s.content).collect() };
@@ -449,6 +451,7 @@ async fn a_first_message_reaches_the_right_person_once() {
             text: text.into(),
             files: vec![],
             sms: true,
+            reply_to: String::new(),
         });
     }
     // The server takes two minutes to answer about the first one, but it has long arrived.
@@ -570,4 +573,206 @@ async fn messages_can_be_deleted_bookmarked_and_forwarded_here() {
     assert!(files[0].ends_with("Cabin.pdf") && files[0].starts_with(app._dir.path()));
     assert_eq!(std::fs::read(&files[0]).unwrap(), b"%PDF-1.4");
     assert!(server.sent().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_private_api_is_used_when_it_is_there_and_only_then() {
+    let server = Server::start("127.0.0.1:0").await;
+    server.add_chat(CHAT, "", &[ANA]);
+    server.add_message(CHAT, "m0", Some(ANA), minutes_ago(9), "hi", json!({}));
+    server.add_message(CHAT, "m1", None, minutes_ago(8), "helo", json!({}));
+    let app = App::sign_in(&server, PASSWORD);
+    app.wait_for(Phase::Online);
+    app.engine.send(Command::OpenChat(CHAT.into()));
+    app.wait_for_conversation("the chat", |c| c.rows.len() == 2);
+
+    let react = |reaction: &str| {
+        app.engine.send(Command::Act(Act::React {
+            chat: CHAT.into(),
+            message: "m0".into(),
+            reaction: reaction.into(),
+        }));
+    };
+    // Reading, typing and getting news without it asks for nothing, and trying says why not.
+    app.engine.send(Command::Typing(true));
+    let news = server.add_message(CHAT, "m2", Some(ANA), minutes_ago(7), "news", json!({}));
+    server.emit("new-message", news);
+    react("love");
+    let why = app.wait("the reason", |e| match e {
+        UiEvent::Notice(why) => Some(why),
+        _ => None,
+    });
+    assert!(why.contains("Private API"), "{why}");
+    assert!(server.acts().is_empty());
+
+    // Coming back to the window notices that it is there now.
+    server.set_private_api(true);
+    app.engine.send(Command::Active(true));
+    app.wait("the Private API", |e| {
+        matches!(e, UiEvent::PrivateApi(p) if p.there && p.edits).then_some(())
+    });
+    let row = |what: &str, guid: &str, ready: &dyn Fn(&MessageRow) -> bool| {
+        app.wait(what, |e| match e {
+            UiEvent::Conversation(c) => c.rows.into_iter().find(|r| r.guid == guid && ready(r)),
+            _ => None,
+        })
+    };
+    react("love");
+    row("my reaction", "m0", &|r| r.my_reaction == "love");
+    react("-love");
+    row("it taken back", "m0", &|r| {
+        r.my_reaction.is_empty() && r.reactions.is_empty()
+    });
+    let edit = || {
+        app.engine.send(Command::Act(Act::Edit {
+            message: "m1".into(),
+            text: "hello".into(),
+        }));
+    };
+    server.set_sending(Sending::NoAnswer);
+    edit();
+    app.wait("that nothing was edited", |e| {
+        matches!(e, UiEvent::Notice(_)).then_some(())
+    });
+    server.set_sending(Sending::Works);
+    edit();
+    row("the edit", "m1", &|r| r.text == "hello");
+    app.engine.send(Command::Act(Act::Unsend {
+        message: "m1".into(),
+    }));
+    row("it unsent", "m1", &|r| r.is_event);
+
+    // The first part of what is sent is the reply.
+    app.engine.send(Command::Send {
+        chat: CHAT.into(),
+        text: "yes".into(),
+        files: vec![],
+        sms: false,
+        reply_to: "m0".into(),
+    });
+    row("the reply", "sent-1", &|r| r.reply_to == "hi");
+    assert_eq!(server.sent()[0].reply_to, "m0");
+
+    // Typing is said once however much is typed, and taken back.
+    app.engine.send(Command::Typing(true));
+    app.engine.send(Command::Typing(true));
+    app.engine.send(Command::Typing(false));
+    server.emit(
+        "typing-indicator",
+        json!({"display": true, "guid": format!("iMessage;-;{ANA}")}),
+    );
+    app.wait("their typing", |e| match e {
+        UiEvent::Conversation(c) => c.typing.then_some(()),
+        _ => None,
+    });
+    let news = server.add_message(CHAT, "m3", Some(ANA), minutes_ago(0), "ok", json!({}));
+    server.emit("new-message", news);
+    app.wait("the message ending it", |e| match e {
+        UiEvent::Conversation(c) => (!c.typing && c.rows[0].text == "ok").then_some(()),
+        _ => None,
+    });
+    let expected = [
+        "love m0".to_owned(),
+        "-love m0".into(),
+        "edit m1 hello".into(),
+        "edit m1 hello".into(),
+        "unsend m1".into(),
+        format!("typing {CHAT}"),
+        format!("stopped typing {CHAT}"),
+        format!("read {CHAT}"),
+    ];
+    eventually("every act, once", || {
+        let mut acts = server.acts();
+        // Requests about typing overtake each other here, and nothing depends on their order.
+        acts.sort();
+        let mut expected = expected.to_vec();
+        expected.sort();
+        acts == expected
+    })
+    .await;
+}
+
+async fn eventually(what: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < deadline, "never: {what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_message_to_a_new_group_creates_it_once() {
+    const BEN: &str = "+15550100002";
+    let server = Server::start("127.0.0.1:0").await;
+    server.set_private_api(true);
+    server.add_chat(CHAT, "", &[ANA]);
+    server.add_message(CHAT, "m0", Some(ANA), minutes_ago(9), "hi", json!({}));
+    let app = App::sign_in(&server, PASSWORD);
+    app.wait_for(Phase::Online);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("map.txt");
+    std::fs::write(&file, "x").unwrap();
+    let new_group = || {
+        app.engine
+            .send(Command::NewGroup(vec![ANA.into(), BEN.into()]));
+        let c = app.wait("the empty group", |e| match e {
+            UiEvent::Conversation(c) => c.is_new.then_some(c),
+            _ => None,
+        });
+        assert!(c.is_group && c.rows.is_empty() && c.people.contains(BEN));
+        c.guid
+    };
+    let send = |chat: String, files| {
+        app.engine.send(Command::Send {
+            chat,
+            text: "dinner?".into(),
+            files,
+            sms: false,
+            reply_to: String::new(),
+        });
+    };
+
+    // It may have been created without an answer, so it isn't created again.
+    server.set_sending(Sending::NoAnswer);
+    let guid = new_group();
+    send(guid, vec![]);
+    let failed = app.wait("the missing answer", |e| match e {
+        UiEvent::Conversation(c) => c.rows.into_iter().find(|r| r.failed),
+        _ => None,
+    });
+    app.engine.send(Command::Discard(failed.guid));
+    server.set_sending(Sending::Works);
+
+    // A file can't start a group, so it follows.
+    let guid = new_group();
+    send(guid, vec![file]);
+    let c = app.wait("the real group", |e| match e {
+        UiEvent::Conversation(c) => {
+            (!c.is_new && c.rows.len() == 2 && c.rows.iter().all(|r| !r.pending)).then_some(c)
+        }
+        _ => None,
+    });
+    assert_eq!(c.guid, "any;+;group1");
+    let create = format!("create {ANA} {BEN} dinner?");
+    assert_eq!(server.acts(), [create.clone(), create]);
+    let sent = server.sent();
+    assert_eq!(
+        (sent.len(), sent[0].chat.as_str(), sent[0].content.as_str()),
+        (1, "any;+;group1", "map.txt")
+    );
+
+    let guid = c.guid;
+    app.engine.send(Command::Act(Act::Rename {
+        chat: guid.clone(),
+        name: "Dinner".into(),
+    }));
+    app.engine.send(Command::Act(Act::Person {
+        chat: guid,
+        address: ANA.into(),
+        add: false,
+    }));
+    app.wait("the new name and the one person left", |e| match e {
+        UiEvent::Conversation(c) => (c.title == "Dinner" && !c.people.contains(ANA)).then_some(()),
+        _ => None,
+    });
 }

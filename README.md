@@ -92,18 +92,31 @@ All of them are signed with the key `A268 521A 4870 053F 4D8B  494E 7D22 6F0F 93
 [release](https://github.com/Kombuchelada/klatch/releases) also has the files to download, for
 x86-64 and 64-bit ARM.
 
-## What it leaves out
+## With the Private API
 
-Klatch works with a server as it comes. Some things need BlueBubbles' Private API, for which macOS
-has to be modified, and Klatch doesn't use it:
+Klatch works with a server as it comes. If yours also has BlueBubbles'
+[Private API](https://docs.bluebubbles.app/private-api/) set up and connected, Klatch notices and
+can do more:
 
-- Sending reactions, replies and edits, unsending, and showing when somebody types. Reactions,
-  replies and edits by others are shown.
-- Starting a group. New conversations are with one person.
-- Marking messages as read on your Apple devices. The other way round works: what you read there
-  is read here.
+- React to messages and reply to a particular one.
+- Edit a message for 15 minutes, and unsend it for 2. Klatch doesn't offer editing with BlueBubbles
+  Server up to 1.9.12 on macOS 26 or later, because there it
+  [crashes Messages](https://github.com/BlueBubblesApp/bluebubbles-server/issues/898).
+- Start a group, rename it, add and remove people, and leave it.
+- Show when somebody types, and tell people you know when you do.
+- Mark messages as read on your Apple devices when you read them here. The sender then gets a read
+  receipt, if you have those turned on. Without the Private API it only works the other way round:
+  what you read there is read here.
 
-Deleting and bookmarking are local, so your Apple devices keep the message.
+| React, reply, edit and unsend | Manage a group |
+| --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/actions-dark.png"><img src="docs/images/actions-light.png" width="410" alt="The menu of a message just sent: six reactions, then Reply, Edit, Unsend, Copy, Forward and more"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/group-info-dark.png"><img src="docs/images/group-info-light.png" width="410" alt="Group Info: the group's name with a Rename button, three people who can each be removed, Add Person and Leave Group"></picture> |
+
+The Private API needs System Integrity Protection to be off on the Mac. That makes the Mac less
+secure, so decide for yourself whether it's worth it.
+
+Message effects and group photos can't be sent. Deleting and bookmarking are always local, so your
+Apple devices keep the message.
 
 ## Status
 
@@ -113,6 +126,7 @@ Klatch is new. How far each part has been checked:
 | --- | --- |
 | Reading, searching and live messages | Used with a real server (BlueBubbles 1.9.12 on macOS 27) |
 | Sending | Tested against the stand-in server in this repository. **A first message to somebody new hasn't been tried through a real one** |
+| With the Private API | Reactions, replies, unsending, passing on what was read, showing others that you type, and starting and using a group work with a real server (BlueBubbles 1.9.12 on macOS 27), and so do editing and seeing somebody type with a newer helper than the one it comes with. **Renaming a group, adding and removing people, and leaving have only been tested against the stand-in server** |
 | Debian 13, Ubuntu 26.04, Fedora, Arch | Every build is installed on each, and signs in to the stand-in server |
 | Plasma 6 on Wayland | Where it's developed |
 | Flatpak | Signs in and syncs from its sandbox. **Its tray icon, notifications and saved password haven't been tried on a real desktop** |

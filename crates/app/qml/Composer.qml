@@ -17,7 +17,18 @@ QQC2.ToolBar {
     property var otherFiles: ({})
 
     readonly property bool online: Backend.phase === "online" || Backend.phase === "syncing"
-    readonly property bool ready: online && (input.text.trim().length > 0 || files.length > 0)
+    // A new group needs a text to start with, and an edited message has to say something.
+    readonly property bool needsText: Backend.isNew || editing.length > 0
+    readonly property bool ready: online && (input.text.trim().length > 0 || files.length > 0 && !needsText)
+
+    /// The message being answered or edited, and what it says.
+    property string answering
+    property string editing
+    property string about
+    /// What was being written before editing.
+    property string setAside
+    /// The text changes, but not because someone is writing.
+    property bool filling: false
 
     position: QQC2.ToolBar.Footer
 
@@ -32,6 +43,40 @@ QQC2.ToolBar {
         }
         focusText();
     }
+    function fill(text) {
+        filling = true;
+        input.text = text;
+        input.cursorPosition = input.length;
+        filling = false;
+    }
+    function answer(message, text) {
+        stopEditing();
+        answering = message;
+        about = text || "Attachment";
+        focusText();
+    }
+    function edit(message, text) {
+        stopEditing();
+        save();
+        answering = "";
+        setAside = input.text;
+        editing = message;
+        about = text;
+        fill(text);
+        focusText();
+    }
+    function stopEditing() {
+        if (!editing)
+            return;
+        editing = "";
+        fill(setAside);
+        setAside = "";
+    }
+    function cancel() {
+        stopEditing();
+        answering = "";
+        focusText();
+    }
     function save() {
         if (saveSoon.running) {
             saveSoon.stop();
@@ -41,22 +86,38 @@ QQC2.ToolBar {
     function send() {
         if (!ready)
             return;
-        Backend.sendMessage(chat, input.text, files);
-        input.clear();
+        if (editing) {
+            const text = input.text.trim();
+            if (text !== about)
+                Backend.edit(editing, text);
+            return stopEditing();
+        }
+        Backend.sendMessage(chat, input.text, files, answering);
+        fill("");
+        stopped.stop();
         saveSoon.stop();
         files = [];
+        answering = "";
         sent();
     }
 
     Connections {
         target: Backend
         function onChatChanged() {
+            // The group exists now, and more may have been written meanwhile.
+            if (root.chat && root.chat === Backend.chatWas) {
+                root.chat = Backend.chat;
+                saveSoon.restart();
+                return;
+            }
+            root.stopEditing();
+            root.answering = "";
+            stopped.stop();
             root.save();
             root.otherFiles[root.chat] = root.files;
             root.chat = Backend.chat;
             root.files = root.otherFiles[root.chat] ?? [];
-            input.text = Backend.draft;
-            input.cursorPosition = input.length;
+            root.fill(Backend.draft);
             saveSoon.stop();
         }
         function onCompose(text, files) {
@@ -72,6 +133,13 @@ QQC2.ToolBar {
         id: saveSoon
         interval: 500
         onTriggered: Backend.saveDraft(root.chat, input.text)
+    }
+
+    /// Pausing for a while counts as having stopped.
+    Timer {
+        id: stopped
+        interval: 10000
+        onTriggered: Backend.tellTyping(false)
     }
 
     FileDialog {
@@ -100,6 +168,37 @@ QQC2.ToolBar {
                     closable: true
                     onRemoved: root.files.splice(index, 1)
                 }
+            }
+        }
+
+        RowLayout {
+            visible: root.answering.length > 0 || root.editing.length > 0
+            spacing: Kirigami.Units.smallSpacing
+            Kirigami.Icon {
+                Layout.leftMargin: Kirigami.Units.largeSpacing
+                source: root.editing ? "document-edit-symbolic" : "mail-reply-sender-symbolic"
+                implicitWidth: Kirigami.Units.iconSizes.small
+                implicitHeight: implicitWidth
+            }
+            QQC2.Label {
+                text: root.editing ? "Editing" : "Reply to"
+                font.weight: Font.Bold
+            }
+            QQC2.Label {
+                Layout.fillWidth: true
+                text: root.about.replace(/\s+/g, " ")
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                opacity: 0.75
+            }
+            QQC2.ToolButton {
+                icon.name: "dialog-cancel-symbolic"
+                text: "Cancel"
+                display: QQC2.AbstractButton.IconOnly
+                QQC2.ToolTip.text: "Cancel (Esc)"
+                QQC2.ToolTip.visible: hovered
+                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                onClicked: root.cancel()
             }
         }
 
@@ -151,13 +250,24 @@ QQC2.ToolBar {
                     placeholderText: root.online ? "Message" : "Not connected. You can write, and send once it's back."
                     wrapMode: TextEdit.Wrap
                     textFormat: TextEdit.PlainText
-                    onTextChanged: saveSoon.restart()
+                    onTextChanged: {
+                        if (root.filling || root.editing)
+                            return;
+                        saveSoon.restart();
+                        const writing = text.trim().length > 0;
+                        Backend.tellTyping(writing);
+                        if (writing)
+                            stopped.restart();
+                    }
                     Accessible.name: "Message to " + Backend.chatTitle
                     Keys.onPressed: event => {
                         const enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter;
                         if (enter && !(event.modifiers & Qt.ShiftModifier)) {
                             event.accepted = true;
                             root.send();
+                        } else if (event.key === Qt.Key_Escape && (root.answering || root.editing)) {
+                            event.accepted = true;
+                            root.cancel();
                         }
                     }
                 }

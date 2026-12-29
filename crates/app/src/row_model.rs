@@ -194,13 +194,15 @@ impl Row {
                 25 => b(&m.can_retry),
                 26 => b(&m.can_discard),
                 29 => b(&m.bookmarked),
+                30 => s(&m.my_reaction),
+                31 => QVariant::from(&(m.date as f64)),
                 _ => QVariant::default(),
             },
         }
     }
 }
 
-const ROLES: [&str; 30] = [
+const ROLES: [&str; 32] = [
     "guid",
     "title",
     "preview",
@@ -231,6 +233,8 @@ const ROLES: [&str; 30] = [
     "section",
     "message",
     "bookmarked",
+    "myReaction",
+    "date",
 ];
 /// Qt::UserRole + 1
 const FIRST_ROLE: i32 = 257;

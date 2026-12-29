@@ -21,6 +21,15 @@ Kirigami.ScrollablePage {
     }
 
     signal forwarding(list<string> messages)
+    signal groupRequested
+
+    actions: Kirigami.Action {
+        text: "Group Info"
+        icon.name: "system-users-symbolic"
+        displayHint: Kirigami.DisplayHint.IconOnly
+        visible: Backend.isGroup && !Backend.isNew
+        onTriggered: page.groupRequested()
+    }
 
     /// While choosing several messages, clicking one selects it.
     property bool selecting: false
@@ -52,6 +61,13 @@ Kirigami.ScrollablePage {
         menu.bookmarked = delegate.bookmarked;
         menu.sent = delegate.selectable;
         menu.canDiscard = delegate.canDiscard;
+        menu.body = delegate.body;
+        menu.reaction = delegate.myReaction;
+        const mine = Backend.privateApi && delegate.selectable && delegate.fromMe && !delegate.failed;
+        const minutes = (Date.now() - delegate.date) / 60000;
+        // How long Messages allows it.
+        menu.canEdit = mine && Backend.canEdit && minutes < 15 && delegate.body.length > 0;
+        menu.canUnsend = mine && minutes < 2;
         menu.popup();
     }
 
@@ -87,12 +103,63 @@ Kirigami.ScrollablePage {
         /// Not still on its way or stuck here.
         property bool sent
         property bool canDiscard
+        property string body
+        /// What I reacted with, or empty.
+        property string reaction
+        property bool canEdit
+        property bool canUnsend
+        readonly property bool canAnswer: Backend.privateApi && sent
 
         component Entry: QQC2.MenuItem {
             // Hidden entries would leave a gap otherwise.
             height: visible ? implicitHeight : 0
         }
 
+        RowLayout {
+            visible: menu.canAnswer
+            height: visible ? implicitHeight : 0
+            spacing: 0
+            Repeater {
+                model: [["love", "❤️", "Love"], ["like", "👍", "Like"], ["dislike", "👎", "Dislike"], ["laugh", "😂", "Laugh"], ["emphasize", "‼️", "Emphasize"], ["question", "❓", "Question"]]
+                QQC2.ToolButton {
+                    required property var modelData
+                    readonly property bool mine: menu.reaction === modelData[0]
+                    Layout.fillWidth: true
+                    text: modelData[1]
+                    checked: mine
+                    Accessible.name: (mine ? "Take back " : "") + modelData[2]
+                    QQC2.ToolTip.text: Accessible.name
+                    QQC2.ToolTip.visible: hovered
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    onClicked: {
+                        Backend.react(menu.message, (mine ? "-" : "") + modelData[0]);
+                        menu.close();
+                    }
+                }
+            }
+        }
+        Entry {
+            text: "Reply"
+            icon.name: "mail-reply-sender-symbolic"
+            visible: menu.canAnswer
+            onTriggered: composer.answer(menu.message, menu.body)
+        }
+        Entry {
+            text: "Edit"
+            icon.name: "document-edit-symbolic"
+            visible: menu.canEdit
+            onTriggered: composer.edit(menu.message, menu.body)
+        }
+        Entry {
+            text: "Unsend"
+            icon.name: "edit-undo-symbolic"
+            visible: menu.canUnsend
+            onTriggered: Backend.unsend(menu.message)
+        }
+        QQC2.MenuSeparator {
+            visible: menu.canAnswer
+            height: visible ? implicitHeight : 0
+        }
         Entry {
             text: menu.partial ? "Copy Selected Text" : "Copy"
             icon.name: "edit-copy-symbolic"
@@ -166,6 +233,16 @@ Kirigami.ScrollablePage {
     }
 
     footer: Column {
+        QQC2.Label {
+            width: parent.width
+            visible: Backend.typing && !page.selecting
+            leftPadding: Kirigami.Units.largeSpacing * 2
+            bottomPadding: Kirigami.Units.smallSpacing
+            text: Backend.chatTitle + " is typing…"
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            font.italic: true
+        }
         Composer {
             id: composer
             width: parent.width
@@ -317,7 +394,7 @@ Kirigami.ScrollablePage {
             width: parent.width - Kirigami.Units.gridUnit * 4
             visible: Backend.chat.length > 0 && !Backend.loading && list.count === 0
             icon.name: "dialog-messages"
-            text: "No messages yet"
+            text: Backend.isNew ? "Your first message starts the group" : "No messages yet"
         }
 
         QQC2.BusyIndicator {

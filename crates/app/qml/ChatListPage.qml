@@ -261,7 +261,7 @@ Kirigami.ScrollablePage {
 
         section.property: page.searchText ? "section" : ""
         section.delegate: Kirigami.ListSectionHeader {
-            required property string section
+            // Not a required property: Qt only sets those once, but uses headers again.
             width: ListView.view.width
             text: section
         }

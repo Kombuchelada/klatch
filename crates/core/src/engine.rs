@@ -4,8 +4,9 @@
 //! stall the UI. Network requests run as separate tasks that report back with messages, so a
 //! slow server can't stall the actor either.
 //!
-//! The only thing this client ever changes on the server is sending what the user wrote. It never
-//! marks anything read there, and it never sends anything twice without being told to.
+//! The only thing this client ever changes on the server is sending what the user wrote, and it
+//! never sends anything twice without being told to. With the Private API it can do more, see
+//! [`Act`], and what is read here is then read on the Mac as well.
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet, hash_map::DefaultHasher},
@@ -23,13 +24,16 @@ use anyhow::Result;
 use base64::Engine as _;
 use serde_json::Value;
 use tokio::{
-    sync::{Notify, Semaphore, mpsc},
+    sync::{Mutex, Notify, Semaphore, mpsc},
     task::JoinHandle,
     time::{Instant, sleep},
 };
 
 use crate::{
-    api::{Api, ApiAttachment, ApiChat, ApiContact, ApiError, ApiMessage, SendError, file_name},
+    api::{
+        Act, Api, ApiAttachment, ApiChat, ApiContact, ApiError, ApiMessage, PrivateApi, SendError,
+        file_name,
+    },
     attachments::{self, Files},
     codes,
     config::{self, Config, Paths},
@@ -51,6 +55,10 @@ const OVERLAP_MS: i64 = 60 * 60 * 1000;
 /// After being offline, only messages at most this old are worth a notification.
 const NEWS_MS: i64 = 10 * 60 * 1000;
 const FULL_REFRESH_MS: i64 = 12 * 60 * 60 * 1000;
+/// Someone who stopped typing without saying so.
+const TYPING: Duration = Duration::from_secs(60);
+/// Starts the id of a group that is created by the first message to it. The addresses follow.
+const NEW_GROUP: &str = "new;+;";
 
 #[derive(Debug)]
 pub enum Command {
@@ -77,7 +85,7 @@ pub enum Command {
         /// Only the chats in it with unread messages.
         unread: bool,
     },
-    /// Marks every chat in the current view as read. Like all reading, only in this app.
+    /// Marks every chat in the current view as read.
     MarkAllRead,
     /// Each file becomes a message of its own, before the text. `chat` may be the id from a
     /// [`UiEvent::Recipients`] row for which there is no chat yet; sending creates it.
@@ -88,7 +96,15 @@ pub enum Command {
         /// Use a text message instead of an iMessage, as long as nothing has got through yet.
         /// After that Messages decides.
         sms: bool,
+        /// The message this answers, or empty. Needs the Private API.
+        reply_to: String,
     },
+    /// Open a chat with several people. The first message to it creates it. Needs the Private API.
+    NewGroup(Vec<String>),
+    /// Something else that needs the Private API.
+    Act(Act),
+    /// Whether the user is writing in the open chat.
+    Typing(bool),
     /// Try a message again that wasn't sent or delivered.
     Resend {
         guid: String,
@@ -196,11 +212,22 @@ pub struct Conversation {
     /// Nothing has got through to this person yet, so it isn't settled whether they get an
     /// iMessage or a text message.
     pub choose_service: bool,
+    pub is_group: bool,
+    /// It only exists once something is sent.
+    pub is_new: bool,
+    /// The id it had as a new group, if it was one a moment ago.
+    pub was: String,
+    /// See [`rows::people`].
+    pub people: String,
+    /// The other person is writing.
+    pub typing: bool,
 }
 
 #[derive(Debug, Clone)]
 pub enum UiEvent {
     Status(Status),
+    /// Whether the server can do what needs the Private API.
+    PrivateApi(PrivateApi),
     Chats(Vec<ChatRow>),
     Counts(Counts),
     /// Why searching may not find everything yet, or nothing once it does.
@@ -247,6 +274,18 @@ enum Msg {
         chat: String,
         result: Result<Box<ApiMessage>, SendError>,
     },
+    Created {
+        temp_guid: String,
+        chat: String,
+        result: Result<Box<ApiChat>, SendError>,
+    },
+    Acted {
+        act: Act,
+        result: Result<Value, ApiError>,
+    },
+    PrivateApi(PrivateApi),
+    /// Nothing more was heard since the typing with this number.
+    TypingOver(String, u64),
     File {
         guid: String,
         open: bool,
@@ -256,7 +295,7 @@ enum Msg {
 
 enum Link {
     Connecting,
-    Connected,
+    Connected(PrivateApi),
     Event(String, Value),
     Lost(String),
     Refused(String),
@@ -373,6 +412,16 @@ struct Engine {
     /// Chats with a notification showing.
     notified: BTreeSet<String>,
     chat: Option<OpenChat>,
+    /// The last group created here, as its id before and after.
+    became: (String, String),
+    private_api: PrivateApi,
+    /// The chat that was told I am writing.
+    typing_to: Option<String>,
+    /// Keeps "stopped" from overtaking "started".
+    typing_turn: Arc<Mutex<()>>,
+    /// Who is writing to me, by address, with a number for each time.
+    typing: HashMap<String, u64>,
+    typings: u64,
     downloads: Arc<Semaphore>,
     downloading: HashSet<String>,
     /// Attachments of the open chat, by id.
@@ -436,6 +485,12 @@ impl Engine {
             unplaced: Vec::new(),
             notified: BTreeSet::new(),
             chat: None,
+            became: Default::default(),
+            private_api: PrivateApi::default(),
+            typing_to: None,
+            typing_turn: Arc::default(),
+            typing: HashMap::new(),
+            typings: 0,
             downloads: Arc::new(Semaphore::new(4)),
             downloading: HashSet::new(),
             attachments: HashMap::new(),
@@ -491,6 +546,22 @@ impl Engine {
                 chat,
                 result,
             } => self.sent(&temp_guid, &chat, result)?,
+            Msg::Created {
+                temp_guid,
+                chat,
+                result,
+            } => match result {
+                Ok(created) => self.created(&temp_guid, &chat, *created)?,
+                Err(e) => self.sent(&temp_guid, &chat, Err(e))?,
+            },
+            Msg::Acted { act, result } => self.acted(&act, result)?,
+            Msg::PrivateApi(private_api) => self.set_private_api(private_api),
+            Msg::TypingOver(who, number) => {
+                if self.typing.get(&who) == Some(&number) {
+                    self.typing.remove(&who);
+                    self.show_conversation()?;
+                }
+            }
             Msg::File { guid, open, result } => {
                 self.downloading.remove(&guid);
                 self.files.finished(&guid, result);
@@ -569,7 +640,7 @@ impl Engine {
             Command::MarkAllRead => {
                 for chat in self.store.chats()? {
                     if self.in_view(&chat) {
-                        self.store.mark_read(&chat.guid)?;
+                        self.read(&chat.guid)?;
                     }
                 }
                 self.show_chats()?;
@@ -579,15 +650,21 @@ impl Engine {
                 text,
                 files,
                 sms,
+                mut reply_to,
             } => {
-                for file in files {
-                    let file = file.to_string_lossy().into_owned();
-                    self.queue(&chat, String::new(), file, sms)?;
-                }
+                let files = files
+                    .iter()
+                    .map(|f| (String::new(), f.to_string_lossy().into_owned()));
+                let mut parts: Vec<(String, String)> = files.collect();
                 let text = text.trim();
                 if !text.is_empty() {
-                    self.queue(&chat, text.to_owned(), String::new(), sms)?;
+                    parts.push((text.to_owned(), String::new()));
                 }
+                for (text, file) in parts {
+                    // Only the first part is the answer; the rest follows it.
+                    self.queue(&chat, text, file, sms, std::mem::take(&mut reply_to))?;
+                }
+                self.tell_typing(None);
                 self.store.set_draft(&chat, "")?;
                 self.send_next(&chat)?;
                 self.show_conversation()?;
@@ -604,17 +681,33 @@ impl Engine {
                     .find(|o| o.temp_guid == guid && o.state != Sending::Pending);
                 if let Some(o) = stuck {
                     self.store.remove_outgoing(&guid)?;
-                    self.queue(&chat, o.text, o.file, sms)?;
+                    self.queue(&chat, o.text, o.file, sms, o.reply_to)?;
                 } else if let Some(m) = self.store.message(&guid)?
                     && m.from_me
                     && m.error != 0
                     && !m.text.trim().is_empty()
                 {
-                    self.queue(&chat, m.text.trim().to_owned(), String::new(), sms)?;
+                    let text = m.text.trim().to_owned();
+                    self.queue(&chat, text, String::new(), sms, m.thread)?;
                 }
                 self.send_next(&chat)?;
                 self.show_conversation()?;
                 self.show_chats()?;
+            }
+            Command::NewGroup(mut addresses) => {
+                addresses.dedup();
+                self.open_chat(format!("{NEW_GROUP}{}", addresses.join(",")), PAGE)?;
+            }
+            Command::Act(act) => self.act(act),
+            Command::Typing(on) => {
+                let chat = self.chat.as_ref().filter(|_| on && self.private_api.there);
+                let to = match chat {
+                    Some(c) => self.find_chat(&c.guid)?,
+                    None => None,
+                };
+                // Strangers don't get to know that anyone is there.
+                let to = to.filter(|c| c.category == Category::Known);
+                self.tell_typing(to.map(|c| c.guid));
             }
             Command::Discard(guid) => {
                 self.store.discard_outgoing(&guid)?;
@@ -662,8 +755,11 @@ impl Engine {
             Command::Active(active) => {
                 self.active = active;
                 if active && let Some(chat) = &self.chat {
-                    self.store.mark_read(&chat.guid)?;
+                    self.read(&chat.guid.clone())?;
                     self.show_chats()?;
+                }
+                if active {
+                    self.check_private_api();
                 }
             }
         }
@@ -671,16 +767,143 @@ impl Engine {
     }
 
     fn open_chat(&mut self, guid: String, limit: usize) -> Result<()> {
+        self.tell_typing(None);
         self.chat = Some(OpenChat {
             guid: guid.clone(),
             limit,
             loading: false,
-            exhausted: false,
+            exhausted: new_group(&guid).is_some(),
         });
         let from_here = self.find_chat(&guid)?.is_some_and(|c| self.in_view(&c));
         self.kept = from_here.then(|| guid.clone());
-        self.store.mark_read(&guid)?;
+        self.read(&guid)?;
         self.fetch_page(None);
+        self.show_conversation()?;
+        self.show_chats()
+    }
+
+    /// Marks a chat as read, and with the Private API on the Mac too. That tells the sender, if
+    /// the Mac is set to do so.
+    fn read(&self, guid: &str) -> Result<()> {
+        let news = self.private_api.there
+            && self
+                .find_chat(guid)?
+                .is_some_and(|c| c.unread > 0 && c.category != Category::Spam);
+        self.store.mark_read(guid)?;
+        if news {
+            self.act(Act::Read { chat: guid.into() });
+        }
+        Ok(())
+    }
+
+    fn act(&self, act: Act) {
+        let (api, tx) = (self.connected_api(), self.tx.clone());
+        let turn = self.typing_turn.clone();
+        tokio::spawn(async move {
+            let _turn = match act {
+                Act::Typing { .. } => Some(turn.lock().await),
+                _ => None,
+            };
+            let result = match api {
+                Some(api) => api.act(&act).await,
+                None => Err(ApiError::Other(
+                    "There is no connection to the server.".into(),
+                )),
+            };
+            _ = tx.send(Msg::Acted { act, result });
+        });
+    }
+
+    fn acted(&mut self, act: &Act, result: Result<Value, ApiError>) -> Result<()> {
+        let what = match act {
+            // Nobody asked for these in so many words, so nobody needs to know they failed.
+            Act::Read { .. } | Act::Typing { .. } => return Ok(()),
+            Act::React { .. } => "The reaction wasn't confirmed.",
+            Act::Edit { .. } => "The change wasn't confirmed.",
+            Act::Unsend { .. } => "The message may not have been unsent.",
+            Act::Rename { .. } => "The group may not have been renamed.",
+            Act::Person { add: true, .. } => "They may not have been added.",
+            Act::Person { add: false, .. } => "They may not have been removed.",
+            Act::Leave { .. } => "You may not have left the group.",
+        };
+        match result {
+            Ok(data) => {
+                // The live connection reports it as well, but not on every version.
+                if let Act::React { .. } | Act::Edit { .. } | Act::Unsend { .. } = act
+                    && let Ok(message) = serde_json::from_value::<ApiMessage>(data)
+                {
+                    // The server can say it worked although Messages never changed anything.
+                    if let Act::Edit { text, .. } = act
+                        && message.text.as_deref().map(str::trim) != Some(text.trim())
+                    {
+                        let why = "The Mac didn't change the message.";
+                        (self.ui)(UiEvent::Notice(why.into()));
+                    }
+                    let chat = match act {
+                        Act::React { chat, .. } => Some(chat.as_str()),
+                        _ => None,
+                    };
+                    self.keep(&[message], chat)?;
+                    self.show_conversation()?;
+                    self.show_chats()?;
+                } else {
+                    self.refresh_chats();
+                }
+            }
+            Err(e) => (self.ui)(UiEvent::Notice(format!("{what} {e}"))),
+        }
+        Ok(())
+    }
+
+    /// Tells one chat that I am writing, and the one before it that I stopped.
+    fn tell_typing(&mut self, to: Option<String>) {
+        if self.typing_to == to {
+            return;
+        }
+        if let Some(chat) = std::mem::replace(&mut self.typing_to, to.clone()) {
+            self.act(Act::Typing { chat, on: false });
+        }
+        if let Some(chat) = to {
+            self.act(Act::Typing { chat, on: true });
+        }
+    }
+
+    fn set_private_api(&mut self, private_api: PrivateApi) {
+        self.private_api = private_api;
+        if !private_api.there {
+            self.typing_to = None;
+        }
+        (self.ui)(UiEvent::PrivateApi(private_api));
+    }
+
+    /// Messages on the Mac can lose it, or get it back, at any time.
+    fn check_private_api(&self) {
+        let Some(api) = self.connected_api() else {
+            return;
+        };
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            if let Ok(info) = api.server_info().await {
+                _ = tx.send(Msg::PrivateApi(PrivateApi::of(&info)));
+            }
+        });
+    }
+
+    /// The first message to a new group was sent.
+    fn created(&mut self, temp_guid: &str, new: &str, chat: ApiChat) -> Result<()> {
+        self.sending.remove(new);
+        self.store.remove_outgoing(temp_guid)?;
+        self.store.upsert_chats(std::slice::from_ref(&chat), 0)?;
+        self.keep(
+            chat.messages.as_deref().unwrap_or_default(),
+            Some(&chat.guid),
+        )?;
+        self.store.move_outbox(new, &chat.guid)?;
+        self.became = (new.to_owned(), chat.guid.clone());
+        if self.chat.as_ref().is_some_and(|c| c.guid == new) {
+            self.open_chat(chat.guid.clone(), PAGE)?;
+        }
+        self.send_next(&chat.guid)?;
         self.show_conversation()?;
         self.show_chats()
     }
@@ -712,7 +935,10 @@ impl Engine {
                     self.status(Phase::Connecting, "");
                 }
             }
-            Link::Connected => self.connected()?,
+            Link::Connected(private_api) => {
+                self.set_private_api(private_api);
+                self.connected()?;
+            }
             Link::Event(name, data) => self.event(&name, data)?,
             Link::Lost(why) => {
                 for task in [self.sync.take(), self.history.take()]
@@ -824,7 +1050,7 @@ impl Engine {
                 if self.active
                     && let Some(chat) = &self.chat
                 {
-                    self.store.mark_read(&chat.guid)?;
+                    self.read(&chat.guid)?;
                 }
                 self.show_chats()?;
             }
@@ -907,6 +1133,26 @@ impl Engine {
                     });
                 }
             }
+            "typing-indicator" => {
+                let Some(who) = data["guid"].as_str().and_then(address_of) else {
+                    return Ok(());
+                };
+                if data["display"].as_bool() == Some(true) {
+                    self.typings += 1;
+                    self.typing.insert(who.to_owned(), self.typings);
+                    let (tx, over) = (
+                        self.tx.clone(),
+                        Msg::TypingOver(who.to_owned(), self.typings),
+                    );
+                    tokio::spawn(async move {
+                        sleep(TYPING).await;
+                        _ = tx.send(over);
+                    });
+                } else {
+                    self.typing.remove(who);
+                }
+                self.show_conversation()?;
+            }
             "chat-read-status-changed" => {
                 if data["read"].as_bool() == Some(true)
                     && let Some(guid) = data["chatGuid"].as_str()
@@ -933,6 +1179,11 @@ impl Engine {
 
     fn received(&mut self, messages: &[ApiMessage]) -> Result<()> {
         let touched = self.keep(messages, None)?;
+        for m in messages.iter().filter(|m| !m.is_from_me) {
+            if let Some(who) = m.chat().and_then(address_of) {
+                self.typing.remove(who);
+            }
+        }
         // Strangers and spam can turn into known senders, for one by answering them.
         let mut unsettled = false;
         for guid in &touched {
@@ -943,7 +1194,7 @@ impl Engine {
         }
         if let Some(chat) = self.chat.as_ref().filter(|c| touched.contains(&c.guid)) {
             if self.active {
-                self.store.mark_read(&chat.guid)?;
+                self.read(&chat.guid)?;
             }
             self.show_conversation()?;
         }
@@ -985,7 +1236,14 @@ impl Engine {
         o.sms && !self.store.is_established(&o.chat).unwrap_or(true)
     }
 
-    fn queue(&self, chat: &str, text: String, file: String, sms: bool) -> Result<()> {
+    fn queue(
+        &self,
+        chat: &str,
+        text: String,
+        file: String,
+        sms: bool,
+        reply_to: String,
+    ) -> Result<()> {
         let state = if self.connected_api().is_some() {
             Sending::Pending
         } else {
@@ -999,6 +1257,7 @@ impl Engine {
             file,
             state,
             sms: sms && address_of(chat).is_some(),
+            reply_to,
         })?)
     }
 
@@ -1012,7 +1271,11 @@ impl Engine {
         if self.sending.contains_key(chat) {
             return Ok(());
         }
-        let waiting = |o: &Outgoing| o.state == Sending::Pending;
+        let new_group = new_group(chat);
+        // A group starts with a text. Files wait until it exists.
+        let waiting = |o: &Outgoing| {
+            o.state == Sending::Pending && (new_group.is_none() || o.file.is_empty())
+        };
         let Some(mut o) = self.store.outbox(chat)?.into_iter().find(waiting) else {
             return Ok(());
         };
@@ -1027,12 +1290,24 @@ impl Engine {
         };
         let (api, tx) = (self.connected_api(), self.tx.clone());
         tokio::spawn(async move {
+            let offline = || SendError::NotSent("There is no connection to the server.".into());
+            if let Some(people) = new_group {
+                let result = match api {
+                    None => Err(offline()),
+                    Some(api) => api.create_group(&people, &o.temp_guid, &o.text).await,
+                };
+                _ = tx.send(Msg::Created {
+                    temp_guid: o.temp_guid,
+                    chat: o.chat,
+                    result,
+                });
+                return;
+            }
+            let (id, reply_to) = (&o.temp_guid, &o.reply_to);
             let result = match api {
-                None => Err(SendError::NotSent(
-                    "There is no connection to the server.".into(),
-                )),
-                Some(api) if o.file.is_empty() => api.send_text(&to, &o.temp_guid, &o.text).await,
-                Some(api) => api.send_file(&to, &o.temp_guid, Path::new(&o.file)).await,
+                None => Err(offline()),
+                Some(api) if o.file.is_empty() => api.send_text(&to, id, &o.text, reply_to).await,
+                Some(api) => api.send_file(&to, id, Path::new(&o.file), reply_to).await,
             };
             _ = tx.send(Msg::Sent {
                 temp_guid: o.temp_guid,
@@ -1161,7 +1436,9 @@ impl Engine {
         let (Some(api), Some(chat)) = (self.api.clone(), self.chat.as_mut()) else {
             return;
         };
-        if matches!(self.phase, Phase::Offline | Phase::Connecting) {
+        if matches!(self.phase, Phase::Offline | Phase::Connecting)
+            || chat.exhausted && before.is_none() && new_group(&chat.guid).is_some()
+        {
             return;
         }
         chat.loading = true;
@@ -1190,7 +1467,7 @@ impl Engine {
             // A short page means there is nothing before it.
             chat.exhausted |= result.is_ok_and(|m| m.len() < PAGE);
             if self.active && !older {
-                self.store.mark_read(guid)?;
+                self.read(guid)?;
             }
             self.show_conversation()?;
         }
@@ -1410,10 +1687,13 @@ impl Engine {
             // Someone nothing was ever written to.
             None => StoredChat {
                 guid: chat.guid.clone(),
-                participants: address_of(&chat.guid)
-                    .map(str::to_owned)
-                    .into_iter()
-                    .collect(),
+                is_group: new_group(&chat.guid).is_some(),
+                participants: new_group(&chat.guid).unwrap_or_else(|| {
+                    address_of(&chat.guid)
+                        .map(str::to_owned)
+                        .into_iter()
+                        .collect()
+                }),
                 draft: self.store.early_draft(&chat.guid)?,
                 ..Default::default()
             },
@@ -1434,6 +1714,7 @@ impl Engine {
                 },
             },
         );
+        let people = rows::people(&info, &self.contacts);
         (self.ui)(UiEvent::Conversation(Conversation {
             guid: chat.guid.clone(),
             title: rows::chat_title(&info, &self.contacts),
@@ -1442,6 +1723,15 @@ impl Engine {
             loading: chat.loading,
             has_older,
             choose_service,
+            is_group: info.is_group,
+            is_new: new_group(&chat.guid).is_some(),
+            was: if self.became.1 == chat.guid {
+                self.became.0.clone()
+            } else {
+                String::new()
+            },
+            people,
+            typing: address_of(&chat.guid).is_some_and(|who| self.typing.contains_key(who)),
         }));
         Ok(())
     }
@@ -1497,6 +1787,12 @@ fn address_of(chat: &str) -> Option<&str> {
     chat.split_once(";-;").map(|(_, address)| address)
 }
 
+/// The people in a group that doesn't exist yet.
+fn new_group(chat: &str) -> Option<Vec<String>> {
+    let people = chat.strip_prefix(NEW_GROUP)?;
+    Some(people.split(',').map(str::to_owned).collect())
+}
+
 /// Whether a message that turned up on the Mac is the one we never got an answer about.
 fn is_same(o: &Outgoing, m: &ApiMessage) -> bool {
     // With no earlier messages to mix it up with, there is room for clocks that disagree.
@@ -1524,6 +1820,7 @@ fn unsent_message(o: &Outgoing) -> StoredMessage {
         date: o.date,
         from_me: true,
         text: o.text.clone(),
+        thread: o.reply_to.clone(),
         attachments: if o.file.is_empty() {
             vec![]
         } else {
@@ -1546,9 +1843,9 @@ async fn stay_connected(api: Api, retry: Arc<Notify>, send: impl Fn(Link)) {
                 return send(Link::Refused(e.to_string()));
             }
             Err(e) => e.to_string(),
-            Ok(_) => match Socket::connect(&api).await {
+            Ok(info) => match Socket::connect(&api).await {
                 Ok(socket) => {
-                    send(Link::Connected);
+                    send(Link::Connected(PrivateApi::of(&info)));
                     listen(socket, &send).await
                 }
                 Err(e) => e,
