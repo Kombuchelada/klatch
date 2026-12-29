@@ -43,7 +43,6 @@ pub mod qobject {
         #[qproperty(QString, draft)]
         /// Chats with unread messages, or for drafts all of them.
         #[qproperty(i32, unread_messages, cxx_name = "unreadMessages")]
-        #[qproperty(i32, unread_all, cxx_name = "unreadAll")]
         #[qproperty(i32, unread_unknown, cxx_name = "unreadUnknown")]
         #[qproperty(i32, unread_spam, cxx_name = "unreadSpam")]
         #[qproperty(i32, drafts)]
@@ -88,10 +87,13 @@ pub mod qobject {
         fn load_older(&self);
         #[qinvokable]
         fn search(&self, text: &QString);
-        /// messages, unread, unknown, spam or drafts
+        /// messages, unknown, spam or drafts
         #[qinvokable]
         #[cxx_name = "setView"]
-        fn set_view(&self, view: &QString);
+        fn set_view(&self, view: &QString, unread: bool);
+        #[qinvokable]
+        #[cxx_name = "markAllRead"]
+        fn mark_all_read(&self);
         #[qinvokable]
         #[cxx_name = "sendMessage"]
         fn send_message(&self, chat: &QString, text: &QString, file_urls: &QStringList);
@@ -125,7 +127,6 @@ pub struct BackendRust {
     has_older: bool,
     draft: QString,
     unread_messages: i32,
-    unread_all: i32,
     unread_unknown: i32,
     unread_spam: i32,
     drafts: i32,
@@ -183,7 +184,6 @@ impl qobject::Backend {
                     let c = *c;
                     thread.queue(move |mut this| {
                         this.as_mut().set_unread_messages(c.messages as i32);
-                        this.as_mut().set_unread_all(c.unread as i32);
                         this.as_mut().set_unread_unknown(c.unknown as i32);
                         this.as_mut().set_unread_spam(c.spam as i32);
                         this.as_mut().set_drafts(c.drafts as i32);
@@ -250,14 +250,18 @@ impl qobject::Backend {
         send(Command::Search(text.to_string()));
     }
 
-    fn set_view(&self, view: &QString) {
-        send(Command::View(match view.to_string().as_str() {
-            "unread" => View::Unread,
+    fn mark_all_read(&self) {
+        send(Command::MarkAllRead);
+    }
+
+    fn set_view(&self, view: &QString, unread: bool) {
+        let view = match view.to_string().as_str() {
             "unknown" => View::Unknown,
             "spam" => View::Spam,
             "drafts" => View::Drafts,
             _ => View::Messages,
-        }));
+        };
+        send(Command::View { view, unread });
     }
 
     fn send_message(&self, chat: &QString, text: &QString, file_urls: &QStringList) {

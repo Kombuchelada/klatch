@@ -60,7 +60,13 @@ pub enum Command {
     OpenChat(String),
     LoadOlder,
     Search(String),
-    View(View),
+    View {
+        view: View,
+        /// Only the chats in it with unread messages.
+        unread: bool,
+    },
+    /// Marks every chat in the current view as read. Like all reading, only in this app.
+    MarkAllRead,
     /// Each file becomes a message of its own, before the text.
     Send {
         chat: String,
@@ -94,7 +100,6 @@ pub enum View {
     /// Everyone but strangers and spam.
     #[default]
     Messages,
-    Unread,
     Unknown,
     Spam,
     Drafts,
@@ -104,7 +109,6 @@ impl View {
     fn shows(self, c: &StoredChat) -> bool {
         match self {
             Self::Messages => c.category == Category::Known,
-            Self::Unread => c.unread > 0 && c.category != Category::Spam,
             Self::Unknown => c.category == Category::Unknown,
             Self::Spam => c.category == Category::Spam,
             Self::Drafts => !c.draft.trim().is_empty(),
@@ -116,7 +120,6 @@ impl View {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Counts {
     pub messages: usize,
-    pub unread: usize,
     pub unknown: usize,
     pub spam: usize,
     pub drafts: usize,
@@ -287,6 +290,7 @@ struct Engine {
 
     search: String,
     view: View,
+    unread_only: bool,
     /// A chat opened from the current view. It stays listed even if reading or answering it means
     /// it no longer belongs there.
     kept: Option<String>,
@@ -347,6 +351,7 @@ impl Engine {
             remember: false,
             search: String::new(),
             view: View::default(),
+            unread_only: false,
             kept: None,
             active: true,
             sending: HashSet::new(),
@@ -454,7 +459,7 @@ impl Engine {
                     loading: false,
                     exhausted: false,
                 });
-                let from_here = self.find_chat(&guid)?.is_some_and(|c| self.view.shows(&c));
+                let from_here = self.find_chat(&guid)?.is_some_and(|c| self.in_view(&c));
                 self.kept = from_here.then(|| guid.clone());
                 self.store.mark_read(&guid)?;
                 self.fetch_page(None);
@@ -481,9 +486,18 @@ impl Engine {
                 self.search = text.trim().to_lowercase();
                 self.show_chats()?;
             }
-            Command::View(view) => {
+            Command::View { view, unread } => {
                 self.view = view;
+                self.unread_only = unread;
                 self.kept = None;
+                self.show_chats()?;
+            }
+            Command::MarkAllRead => {
+                for chat in self.store.chats()? {
+                    if self.in_view(&chat) {
+                        self.store.mark_read(&chat.guid)?;
+                    }
+                }
                 self.show_chats()?;
             }
             Command::Send { chat, text, files } => {
@@ -1049,6 +1063,10 @@ impl Engine {
         }
     }
 
+    fn in_view(&self, c: &StoredChat) -> bool {
+        self.view.shows(c) && (!self.unread_only || c.unread > 0)
+    }
+
     fn show_chats(&mut self) -> Result<()> {
         let chats = self.store.chats()?;
         let unread = |category| {
@@ -1057,13 +1075,11 @@ impl Engine {
                 .filter(|c| c.unread > 0 && c.category == category)
                 .count()
         };
-        let shown = |view: View| chats.iter().filter(|c| view.shows(c)).count();
         (self.ui)(UiEvent::Counts(Counts {
             messages: unread(Category::Known),
-            unread: shown(View::Unread),
             unknown: unread(Category::Unknown),
             spam: unread(Category::Spam),
-            drafts: shown(View::Drafts),
+            drafts: chats.iter().filter(|c| View::Drafts.shows(c)).count(),
         }));
         // Searching looks through every chat, whichever view is chosen.
         let matches = |c: &StoredChat, row: &ChatRow| {
@@ -1075,7 +1091,7 @@ impl Engine {
         let rows = chats
             .iter()
             .filter(|c| {
-                !self.search.is_empty() || self.view.shows(c) || self.kept.as_ref() == Some(&c.guid)
+                !self.search.is_empty() || self.in_view(c) || self.kept.as_ref() == Some(&c.guid)
             })
             .map(|c| (c, rows::chat_row(c, &self.contacts)))
             .filter(|(c, row)| self.search.is_empty() || matches(c, row))

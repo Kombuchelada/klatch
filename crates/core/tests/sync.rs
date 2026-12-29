@@ -252,18 +252,25 @@ async fn what_is_written_is_sent_once_and_in_order() {
 #[tokio::test(flavor = "multi_thread")]
 async fn strangers_and_spam_stay_out_of_the_way() {
     let server = Server::start("127.0.0.1:0").await;
-    let chats = ["friend", "muted", "stranger", "spam"].map(|n| format!("any;-;{n}@example.com"));
-    let [friend, muted, stranger, spam] = &chats;
-    for (chat, level) in [(friend, 0), (muted, 0), (stranger, 1), (spam, 2)] {
+    let chats =
+        ["friend", "muted", "quiet", "stranger", "spam"].map(|n| format!("any;-;{n}@example.com"));
+    let [friend, muted, quiet, stranger, spam] = &chats;
+    for (chat, level) in [
+        (friend, 0),
+        (muted, 0),
+        (quiet, 0),
+        (stranger, 1),
+        (spam, 2),
+    ] {
         let from = chat.trim_start_matches("any;-;");
         server.add_chat(chat, "", &[from]);
         server.set_filtered(chat, level);
         server.add_message(chat, chat, Some(from), minutes_ago(90), "hello", json!({}));
     }
     // Unread on the Mac since before this app was first started.
-    server.set_unread(friend, true);
-    server.set_unread(muted, true);
-    server.set_unread(spam, true);
+    for chat in [friend, muted, stranger, spam] {
+        server.set_unread(chat, true);
+    }
 
     let app = App::sign_in(&server, PASSWORD);
     app.wait_for(Phase::Online);
@@ -271,23 +278,31 @@ async fn strangers_and_spam_stay_out_of_the_way() {
         chat: muted.clone(),
         text: "Dear".into(),
     });
-    for (view, expected) in [
-        (View::Unread, vec![friend, muted]),
-        (View::Unknown, vec![stranger]),
-        (View::Spam, vec![spam]),
-        (View::Drafts, vec![muted]),
-        (View::Messages, vec![friend, muted]),
-    ] {
-        app.engine.send(Command::View(view));
-        app.wait(&format!("{expected:?} as {view:?}"), |e| match e {
-            UiEvent::Chats(rows) => {
-                let mut listed: Vec<_> = rows.iter().map(|r| &r.guid).collect();
-                listed.sort();
-                (listed == expected).then_some(())
-            }
-            _ => None,
-        });
-    }
+    let lists = |view, unread, expected: &[&String]| {
+        app.engine.send(Command::View { view, unread });
+        app.wait(
+            &format!("{expected:?} as {view:?}, unread {unread}"),
+            |e| match e {
+                UiEvent::Chats(rows) => {
+                    let mut listed: Vec<_> = rows.iter().map(|r| &r.guid).collect();
+                    listed.sort();
+                    (listed == expected).then_some(())
+                }
+                _ => None,
+            },
+        );
+    };
+    lists(View::Unknown, false, &[stranger]);
+    lists(View::Spam, false, &[spam]);
+    lists(View::Drafts, false, &[muted]);
+    lists(View::Messages, true, &[friend, muted]);
+    lists(View::Unknown, true, &[stranger]);
+    // Only what is listed gets marked.
+    app.engine.send(Command::MarkAllRead);
+    lists(View::Unknown, true, &[]);
+    lists(View::Messages, true, &[friend, muted]);
+    lists(View::Spam, true, &[spam]);
+    lists(View::Messages, false, &[friend, muted, quiet]);
 
     app.engine.send(Command::Mute {
         chat: muted.clone(),

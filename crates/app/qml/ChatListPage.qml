@@ -18,7 +18,15 @@ Kirigami.ScrollablePage {
     }
 
     property string view: "messages"
-    onViewChanged: Backend.setView(view)
+    /// Only the unread chats of the view.
+    property bool unreadOnly: false
+
+    function show(newView, unread) {
+        view = newView;
+        // Drafts are few, and being unread has nothing to do with them.
+        unreadOnly = unread && newView !== "drafts";
+        Backend.setView(view, unreadOnly);
+    }
 
     readonly property list<var> views: [
         {
@@ -27,20 +35,6 @@ Kirigami.ScrollablePage {
             icon: "dialog-messages",
             count: Backend.unreadMessages,
             empty: "No chats yet"
-        },
-        {
-            id: "unread",
-            name: "Unread",
-            icon: "mail-unread-symbolic",
-            count: Backend.unreadAll,
-            empty: "Nothing unread"
-        },
-        {
-            id: "drafts",
-            name: "Drafts",
-            icon: "document-edit-symbolic",
-            count: Backend.drafts,
-            empty: "No drafts"
         },
         {
             id: "unknown",
@@ -55,6 +49,13 @@ Kirigami.ScrollablePage {
             icon: "mail-mark-junk-symbolic",
             count: Backend.unreadSpam,
             empty: "No spam"
+        },
+        {
+            id: "drafts",
+            name: "Drafts",
+            icon: "document-edit-symbolic",
+            count: Backend.drafts,
+            empty: "No drafts"
         }
     ]
     readonly property var current: views.find(v => v.id === view)
@@ -91,7 +92,7 @@ Kirigami.ScrollablePage {
             icon.name: "view-filter-symbolic"
             text: "Filter chats"
             display: QQC2.AbstractButton.IconOnly
-            checked: page.view !== "messages"
+            checked: page.view !== "messages" || page.unreadOnly
             down: pressed || menu.visible
             QQC2.ToolTip.text: text
             QQC2.ToolTip.visible: hovered && !menu.visible
@@ -101,8 +102,10 @@ Kirigami.ScrollablePage {
 
             QQC2.Menu {
                 id: menu
-                Repeater {
+                Instantiator {
                     model: page.views
+                    onObjectAdded: (index, object) => menu.insertItem(index, object)
+                    onObjectRemoved: (index, object) => menu.removeItem(object)
                     QQC2.MenuItem {
                         required property var modelData
                         text: modelData.name + (modelData.count > 0 ? " (" + modelData.count + ")" : "")
@@ -110,8 +113,17 @@ Kirigami.ScrollablePage {
                         checkable: true
                         autoExclusive: true
                         checked: page.view === modelData.id
-                        onTriggered: page.view = modelData.id
+                        onTriggered: page.show(modelData.id, page.unreadOnly)
                     }
+                }
+                QQC2.MenuSeparator {}
+                QQC2.MenuItem {
+                    text: "Unread Only"
+                    icon.name: "mail-unread-symbolic"
+                    checkable: true
+                    checked: page.unreadOnly
+                    enabled: page.view !== "drafts"
+                    onTriggered: page.show(page.view, !page.unreadOnly)
                 }
             }
         }
@@ -136,7 +148,7 @@ Kirigami.ScrollablePage {
         // Says which chats these are, so nobody wonders where the others went.
         QQC2.ToolBar {
             Layout.fillWidth: true
-            visible: page.view !== "messages" && page.searchText.length === 0
+            visible: (page.view !== "messages" || page.unreadOnly) && page.searchText.length === 0
             contentItem: RowLayout {
                 Kirigami.Icon {
                     Layout.leftMargin: Kirigami.Units.smallSpacing
@@ -146,7 +158,7 @@ Kirigami.ScrollablePage {
                 }
                 QQC2.Label {
                     Layout.fillWidth: true
-                    text: page.current.name
+                    text: page.current.name + (page.unreadOnly ? " · Unread" : "")
                     font.weight: Font.Bold
                     elide: Text.ElideRight
                 }
@@ -157,7 +169,20 @@ Kirigami.ScrollablePage {
                     QQC2.ToolTip.text: text
                     QQC2.ToolTip.visible: hovered
                     QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-                    onClicked: page.view = "messages"
+                    onClicked: page.show("messages", false)
+                }
+            }
+        }
+
+        QQC2.ToolBar {
+            Layout.fillWidth: true
+            visible: page.unreadOnly && page.searchText.length === 0 && page.current.count > 0
+            contentItem: RowLayout {
+                QQC2.ToolButton {
+                    Layout.fillWidth: true
+                    icon.name: "mail-mark-read-symbolic"
+                    text: "Mark All as Read"
+                    onClicked: Backend.markAllRead()
                 }
             }
         }
@@ -194,7 +219,7 @@ Kirigami.ScrollablePage {
             width: parent.width - Kirigami.Units.gridUnit * 2
             visible: list.count === 0 && Backend.phase === "online"
             icon.name: page.searchText ? "search-symbolic" : page.current.icon
-            text: page.searchText ? "No chats found" : page.current.empty
+            text: page.searchText ? "No chats found" : page.unreadOnly ? "Nothing unread" : page.current.empty
         }
 
         QQC2.Menu {
