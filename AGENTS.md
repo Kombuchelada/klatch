@@ -31,6 +31,9 @@ scripts/flatpak.sh && scripts/flatpak-check.sh
 - A wrong password is never retried automatically: the server blocks repeated attempts.
 - Nothing is ever sent twice without the user asking. The server can fail to answer about a message
   that did go out, so such a message is marked "may not have been sent" and left alone.
+- What needs the Private API is an `api::Act` or a reply, is only offered while the server reports
+  the Private API as connected. In tests, the stand-in server's `acts()` lists what was asked.
+- Strangers aren't told when the user types, and spam isn't marked as read on the Mac.
 - An address is only completed when it is certain whom it reaches. Anything else isn't offered.
 - Spam never causes a notification, and a stranger only with a one-time code (`codes::find`).
 - Message text is untrusted, in notifications too. Only `rows::linked`, `rows::hit_row` and

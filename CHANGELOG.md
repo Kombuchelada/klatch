@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+- For servers with BlueBubbles' Private API: reactions, replies, editing, unsending, typing indicators, starting and managing groups, and marking messages as read on your Apple devices. Klatch notices by itself whether the server can do it.
+- Group Info shows who is in a group, on every server.
+- When choosing whom to write to, people from your contacts are no longer listed under "Chats".
+
 ## [0.1.2] - 2026-12-29
 
 - Voice messages play inside the conversation. Those recorded on an iPhone used to look like any other file.

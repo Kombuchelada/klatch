@@ -19,7 +19,7 @@ use axum::{
     http::StatusCode,
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use serde_json::{Value, json};
 use tokio::{net::TcpListener, sync::broadcast};
@@ -50,12 +50,16 @@ pub struct Sent {
     pub temp_guid: String,
     /// The text, or the name of the file.
     pub content: String,
+    /// The message it answers, or empty.
+    pub reply_to: String,
 }
 
 #[derive(Default)]
 struct Data {
     sending: Sending,
     sent: Vec<Sent>,
+    private_api: bool,
+    acts: Vec<String>,
     contacts: Vec<Value>,
     chats: Vec<Value>,
     messages: Vec<Value>,
@@ -86,7 +90,13 @@ impl Server {
         let app = Router::new()
             .route(
                 "/api/v1/server/info",
-                get(|| async { ok(json!({"server_version": "1.9.12"})) }),
+                get(|State(s): State<Self>| async move {
+                    let there = s.lock().private_api;
+                    ok(json!({
+                        "server_version": "1.9.12", "private_api": there,
+                        "helper_connected": there,
+                    }))
+                }),
             )
             .route(
                 "/api/v1/contact",
@@ -96,7 +106,25 @@ impl Server {
             .route("/api/v1/message/query", post(messages))
             .route("/api/v1/message/text", post(send_text))
             .route("/api/v1/message/attachment", post(send_file))
+            .route("/api/v1/message/react", post(react))
             .route("/api/v1/message/{guid}", get(message))
+            .route("/api/v1/message/{guid}/{what}", post(change_message))
+            .route("/api/v1/chat/new", post(create_group))
+            .route("/api/v1/chat/{guid}", put(rename))
+            .route(
+                "/api/v1/chat/{guid}/typing",
+                post(|s, p| chat_act(s, p, "typing"))
+                    .delete(|s, p| chat_act(s, p, "stopped typing")),
+            )
+            .route(
+                "/api/v1/chat/{guid}/read",
+                post(|s, p| chat_act(s, p, "read")),
+            )
+            .route(
+                "/api/v1/chat/{guid}/leave",
+                post(|s, p| chat_act(s, p, "left")),
+            )
+            .route("/api/v1/chat/{guid}/participant/{what}", post(participant))
             .route("/api/v1/attachment/{guid}/download", get(file))
             .route("/socket.io/", get(socket))
             .fallback(|| async { StatusCode::NOT_FOUND })
@@ -180,6 +208,25 @@ impl Server {
         }
     }
 
+    pub fn set_private_api(&self, there: bool) {
+        self.lock().private_api = there;
+    }
+
+    /// What was asked of the Private API so far, except for sending.
+    pub fn acts(&self) -> Vec<String> {
+        self.lock().acts.clone()
+    }
+
+    /// Notes an act, or refuses it.
+    fn act(&self, what: String) -> Result<(), Box<Response>> {
+        let mut data = self.lock();
+        if !data.private_api {
+            return Err(Box::new(broken("iMessage Private API is not enabled!")));
+        }
+        data.acts.push(what);
+        Ok(())
+    }
+
     pub fn set_sending(&self, sending: Sending) {
         self.lock().sending = sending;
     }
@@ -250,6 +297,9 @@ async fn guard(
             ["", "api", "v1", "message", id] if !["query", "text", "attachment"].contains(id) => {
                 "/api/v1/message/:id".into()
             }
+            ["", "api", "v1", "chat", id, rest @ ..] if !["query", "new"].contains(id) => {
+                format!("/api/v1/chat/:id/{}", rest.join("/"))
+            }
             ["", "api", "v1", "attachment", _, rest] => format!("/api/v1/attachment/:id/{rest}"),
             _ => request.uri().path().to_owned(),
         };
@@ -319,13 +369,14 @@ async fn messages(State(s): State<Server>, Json(body): Json<Value>) -> Json<Valu
 
 async fn send_text(State(s): State<Server>, Json(body): Json<Value>) -> Response {
     let field = |name: &str| body[name].as_str().unwrap_or("").to_owned();
-    if field("method") != "apple-script" {
-        return refuse("This Mac doesn't have the Private API.");
+    if field("method") == "private-api" && !s.lock().private_api {
+        return broken("iMessage Private API is not enabled!");
     }
     let sent = Sent {
         chat: field("chatGuid"),
         temp_guid: field("tempGuid"),
         content: field("message"),
+        reply_to: field("selectedMessageGuid"),
     };
     let text = sent.content.clone();
     deliver(&s, sent, &text, json!([])).await
@@ -347,6 +398,7 @@ async fn send_file(State(s): State<Server>, mut form: Multipart) -> Response {
         chat: field("chatGuid"),
         temp_guid: field("tempGuid"),
         content: field("name"),
+        reply_to: field("selectedMessageGuid"),
     };
     if size == 0 || sent.content.is_empty() || sent.content.contains('/') {
         return refuse("Attachment not provided or was empty!");
@@ -362,6 +414,134 @@ fn refuse(why: &str) -> Response {
     let error = json!({"type": "Validation Error", "message": why});
     let body = json!({"status": 400, "error": error});
     (StatusCode::BAD_REQUEST, Json(body)).into_response()
+}
+
+fn broken(why: &str) -> Response {
+    let error = json!({"type": "iMessage Error", "message": why});
+    let body = json!({"status": 500, "error": error});
+    (StatusCode::INTERNAL_SERVER_ERROR, Json(body)).into_response()
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+async fn react(State(s): State<Server>, Json(body): Json<Value>) -> Response {
+    let field = |name: &str| body[name].as_str().unwrap_or("").to_owned();
+    let (message, reaction) = (field("selectedMessageGuid"), field("reaction"));
+    if let Err(no) = s.act(format!("{reaction} {message}")) {
+        return *no;
+    }
+    let n = s.lock().messages.len();
+    let extra = json!({
+        "associatedMessageGuid": format!("p:0/{message}"), "associatedMessageType": reaction,
+    });
+    let text = "Reacted to “…”";
+    let id = format!("reaction-{n}");
+    ok(s.add_message(&field("chatGuid"), &id, None, now(), text, extra)).into_response()
+}
+
+async fn change_message(
+    State(s): State<Server>,
+    Path((guid, what)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Response {
+    let text = body["editedMessage"].as_str().unwrap_or("");
+    if let Err(no) = s.act(format!("{what} {guid} {text}").trim().to_owned()) {
+        return *no;
+    }
+    let mut data = s.lock();
+    let Some(message) = data
+        .messages
+        .iter_mut()
+        .find(|m| m["guid"] == guid.as_str())
+    else {
+        return refuse("Selected message does not exist!");
+    };
+    message["text"] = json!(text);
+    message["dateEdited"] = json!(now());
+    if what == "unsend" {
+        message["dateRetracted"] = json!(now());
+    }
+    ok(message.clone()).into_response()
+}
+
+async fn create_group(State(s): State<Server>, Json(body): Json<Value>) -> Response {
+    let people: Vec<&str> = body["addresses"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let text = body["message"].as_str().unwrap_or("");
+    if body["method"] != "private-api" && people.len() > 1 {
+        return broken("Cannot create group chats on macOS Big Sur or newer!");
+    }
+    if text.is_empty() {
+        return broken("A message is required when creating chats with the Private API!");
+    }
+    if let Err(no) = s.act(format!("create {} {text}", people.join(" "))) {
+        return *no;
+    }
+    if s.lock().sending == Sending::NoAnswer {
+        return broken("Failed to create new chat! Message not found after 30 seconds!");
+    }
+    let n = s.lock().chats.len();
+    let guid = format!("any;+;group{n}");
+    s.add_chat(&guid, "", &people);
+    let message = s.add_message(&guid, &format!("first-{n}"), None, now(), text, json!({}));
+    s.emit("new-message", message.clone());
+    let mut chat = s.lock().chats[n].clone();
+    chat["messages"] = json!([message]);
+    ok(chat).into_response()
+}
+
+async fn chat_act(State(s): State<Server>, Path(guid): Path<String>, what: &str) -> Response {
+    match s.act(format!("{what} {guid}")) {
+        Ok(()) => ok(Value::Null).into_response(),
+        Err(no) => *no,
+    }
+}
+
+async fn rename(
+    State(s): State<Server>,
+    Path(guid): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let name = body["displayName"].as_str().unwrap_or("");
+    if let Err(no) = s.act(format!("rename {guid} {name}")) {
+        return *no;
+    }
+    for c in &mut s.lock().chats {
+        if c["guid"] == guid.as_str() {
+            c["displayName"] = json!(name);
+        }
+    }
+    ok(Value::Null).into_response()
+}
+
+async fn participant(
+    State(s): State<Server>,
+    Path((guid, what)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Response {
+    let address = body["address"].as_str().unwrap_or("");
+    if let Err(no) = s.act(format!("{what} {guid} {address}")) {
+        return *no;
+    }
+    for c in &mut s.lock().chats {
+        if c["guid"] == guid.as_str()
+            && let Some(people) = c["participants"].as_array_mut()
+        {
+            people.retain(|p| p["address"] != address);
+            if what == "add" {
+                people.push(json!({"originalROWID": handle_id(address), "address": address}));
+            }
+        }
+    }
+    ok(Value::Null).into_response()
 }
 
 async fn deliver(s: &Server, sent: Sent, text: &str, attachments: Value) -> Response {
@@ -398,12 +578,12 @@ async fn deliver(s: &Server, sent: Sent, text: &str, attachments: Value) -> Resp
     if sending == Sending::NoAnswer {
         return failed(Value::Null);
     }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64);
     let error = if sending == Sending::Rejected { 22 } else { 0 };
-    let extra = json!({"attachments": attachments, "error": error});
-    let mut message = s.add_message(&chat, &format!("sent-{n}"), None, now, text, extra);
+    let mut extra = json!({"attachments": attachments, "error": error});
+    if !sent.reply_to.is_empty() {
+        extra["threadOriginatorGuid"] = json!(sent.reply_to);
+    }
+    let mut message = s.add_message(&chat, &format!("sent-{n}"), None, now(), text, extra);
     let mut event = message.clone();
     if chat != sent.chat {
         // The server looks for the message under the id it was given, and gives up in the end.

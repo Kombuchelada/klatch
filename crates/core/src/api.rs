@@ -3,7 +3,7 @@
 use std::{collections::BTreeSet, fmt, path::Path, time::Duration};
 
 use reqwest::{
-    StatusCode,
+    Method, StatusCode,
     multipart::{Form, Part},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -67,6 +67,8 @@ pub struct ApiChat {
     pub is_filtered: bool,
     pub participants: Vec<ApiHandle>,
     pub last_message: Option<ApiMessage>,
+    /// Only on a chat that was just created.
+    pub messages: Option<Vec<ApiMessage>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -129,6 +131,107 @@ pub enum SendError {
     Rejected(Box<ApiMessage>),
     /// It may have been sent anyway.
     Unknown(String),
+}
+
+/// What only a server with the Private API can do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Act {
+    /// `reaction` is love, like, dislike, laugh, emphasize or question, with a `-` to take it back.
+    React {
+        chat: String,
+        message: String,
+        reaction: String,
+    },
+    Edit {
+        message: String,
+        text: String,
+    },
+    Unsend {
+        message: String,
+    },
+    Read {
+        chat: String,
+    },
+    Typing {
+        chat: String,
+        on: bool,
+    },
+    Rename {
+        chat: String,
+        name: String,
+    },
+    Person {
+        chat: String,
+        address: String,
+        add: bool,
+    },
+    Leave {
+        chat: String,
+    },
+}
+
+impl Act {
+    fn request(&self) -> (Method, String, Value) {
+        let message = |guid: &str, what: &str| format!("message/{}/{what}", encode(guid));
+        let chat = |guid: &str, what: &str| format!("chat/{}/{what}", encode(guid));
+        let none = || json!({});
+        match self {
+            Self::React {
+                chat,
+                message,
+                reaction,
+            } => (
+                Method::POST,
+                "message/react".into(),
+                json!({"chatGuid": chat, "selectedMessageGuid": message, "reaction": reaction}),
+            ),
+            Self::Edit { message: m, text } => (
+                Method::POST,
+                message(m, "edit"),
+                // Devices that can't show edits get this as a new message, as from an iPhone.
+                json!({
+                    "editedMessage": text,
+                    "backwardsCompatibilityMessage": format!("Edited to “{text}”"),
+                }),
+            ),
+            Self::Unsend { message: m } => (Method::POST, message(m, "unsend"), none()),
+            Self::Read { chat: c } => (Method::POST, chat(c, "read"), none()),
+            Self::Typing { chat: c, on } => (
+                if *on { Method::POST } else { Method::DELETE },
+                chat(c, "typing"),
+                none(),
+            ),
+            Self::Rename { chat: c, name } => (
+                Method::PUT,
+                format!("chat/{}", encode(c)),
+                json!({"displayName": name}),
+            ),
+            Self::Person {
+                chat: c,
+                address,
+                add,
+            } => (
+                Method::POST,
+                chat(
+                    c,
+                    if *add {
+                        "participant/add"
+                    } else {
+                        "participant/remove"
+                    },
+                ),
+                json!({"address": address}),
+            ),
+            Self::Leave { chat: c } => (Method::POST, chat(c, "leave"), none()),
+        }
+    }
+}
+
+/// Whether the server can carry out an [`Act`] right now.
+pub fn has_private_api(server_info: &Value) -> bool {
+    ["private_api", "helper_connected"]
+        .iter()
+        .all(|key| server_info[key].as_bool() == Some(true))
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -299,11 +402,55 @@ impl Api {
         chat: &str,
         temp_guid: &str,
         text: &str,
+        reply_to: &str,
     ) -> std::result::Result<Box<ApiMessage>, SendError> {
-        let request = self.send_request("text", TEXT_TIMEOUT).json(&json!({
+        let mut body = json!({
             "chatGuid": chat, "tempGuid": temp_guid, "message": text, "method": "apple-script",
+        });
+        if !reply_to.is_empty() {
+            body["method"] = json!("private-api");
+            body["selectedMessageGuid"] = json!(reply_to);
+        }
+        Self::confirm(self.send_request("message/text", TEXT_TIMEOUT).json(&body)).await
+    }
+
+    /// Starts a group with its first message. Only with the Private API, and like all sending
+    /// never to be repeated after [`SendError::Unknown`].
+    pub async fn create_group(
+        &self,
+        addresses: &[String],
+        temp_guid: &str,
+        text: &str,
+    ) -> std::result::Result<Box<ApiChat>, SendError> {
+        let request = self.send_request("chat/new", TEXT_TIMEOUT).json(&json!({
+            "addresses": addresses, "tempGuid": temp_guid, "message": text,
+            "method": "private-api", "service": "iMessage",
         }));
-        Self::confirm(request).await
+        let (status, mut body) = Self::answer(request).await?;
+        serde_json::from_value::<ApiChat>(body["data"].take())
+            .ok()
+            .filter(|c| status.is_success() && !c.guid.is_empty())
+            .map(Box::new)
+            .ok_or_else(|| Self::unsent(status, &body))
+    }
+
+    /// What this answers with depends on the act: the message or chat as it is now, or nothing.
+    pub async fn act(&self, act: &Act) -> Result<Value> {
+        let (method, path, body) = act.request();
+        let request = self
+            .sender
+            .request(method, format!("{}/api/v1/{path}", self.base))
+            .query(&[("password", self.password.as_str())])
+            .timeout(TEXT_TIMEOUT)
+            .json(&body);
+        let response = request.send().await?;
+        let status = response.status();
+        if status == StatusCode::INTERNAL_SERVER_ERROR || status == StatusCode::BAD_REQUEST {
+            let body: Value = response.json().await.unwrap_or_default();
+            return Err(ApiError::Other(reason(status, &body)));
+        }
+        let mut body: Value = Self::check(response)?.json().await?;
+        Ok(body["data"].take())
     }
 
     pub async fn send_file(
@@ -311,6 +458,7 @@ impl Api {
         chat: &str,
         temp_guid: &str,
         path: &Path,
+        reply_to: &str,
     ) -> std::result::Result<Box<ApiMessage>, SendError> {
         let unreadable =
             |e: std::io::Error| SendError::NotSent(format!("The file can't be read: {e}"));
@@ -319,14 +467,19 @@ impl Api {
             .await
             .map_err(unreadable)?
             .file_name(name.clone());
-        let form = Form::new()
+        let mut form = Form::new()
             .text("chatGuid", chat.to_owned())
             .text("tempGuid", temp_guid.to_owned())
             .text("name", name)
-            .text("method", "apple-script")
             .part("attachment", part);
+        form = if reply_to.is_empty() {
+            form.text("method", "apple-script")
+        } else {
+            form.text("method", "private-api")
+                .text("selectedMessageGuid", reply_to.to_owned())
+        };
         Self::confirm(
-            self.send_request("attachment", FILE_TIMEOUT)
+            self.send_request("message/attachment", FILE_TIMEOUT)
                 .multipart(form),
         )
         .await
@@ -334,14 +487,14 @@ impl Api {
 
     fn send_request(&self, what: &str, timeout: Duration) -> reqwest::RequestBuilder {
         self.sender
-            .post(format!("{}/api/v1/message/{what}", self.base))
+            .post(format!("{}/api/v1/{what}", self.base))
             .query(&[("password", self.password.as_str())])
             .timeout(timeout)
     }
 
-    async fn confirm(
+    async fn answer(
         request: reqwest::RequestBuilder,
-    ) -> std::result::Result<Box<ApiMessage>, SendError> {
+    ) -> std::result::Result<(StatusCode, Value), SendError> {
         let response = request.send().await.map_err(|e| {
             let never_left = e.is_connect() || e.is_builder();
             let why = ApiError::from(e).to_string();
@@ -352,23 +505,29 @@ impl Api {
             }
         })?;
         let status = response.status();
-        let mut body: Value = response.json().await.unwrap_or_default();
+        Ok((status, response.json().await.unwrap_or_default()))
+    }
+
+    fn unsent(status: StatusCode, body: &Value) -> SendError {
+        if status.is_client_error() {
+            SendError::NotSent(reason(status, body))
+        } else {
+            SendError::Unknown(reason(status, body))
+        }
+    }
+
+    async fn confirm(
+        request: reqwest::RequestBuilder,
+    ) -> std::result::Result<Box<ApiMessage>, SendError> {
+        let (status, mut body) = Self::answer(request).await?;
         let message = serde_json::from_value::<ApiMessage>(body["data"].take())
             .ok()
             .filter(|m| !m.guid.is_empty())
             .map(Box::new);
-        let reason = || {
-            let e = &body["error"]["message"];
-            e.as_str().map_or_else(
-                || format!("The server answered with error {status}."),
-                str::to_owned,
-            )
-        };
         match message {
             Some(m) if status.is_success() => Ok(m),
             Some(m) => Err(SendError::Rejected(m)),
-            None if status.is_client_error() => Err(SendError::NotSent(reason())),
-            None => Err(SendError::Unknown(reason())),
+            None => Err(Self::unsent(status, &body)),
         }
     }
 
@@ -414,6 +573,14 @@ impl Api {
         }
         file.flush().await.map_err(io)
     }
+}
+
+/// The server's own explanation of what went wrong, if it gave one.
+fn reason(status: StatusCode, body: &Value) -> String {
+    body["error"]["message"].as_str().map_or_else(
+        || format!("The server answered with error {status}."),
+        str::to_owned,
+    )
 }
 
 /// The name a file is sent under.

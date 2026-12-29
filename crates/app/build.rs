@@ -9,6 +9,7 @@ fn main() {
         "qml/AttachmentItem.qml",
         "qml/Composer.qml",
         "qml/ContactAvatar.qml",
+        "qml/GroupDialog.qml",
         "qml/MessageInfoDialog.qml",
         "qml/Notifier.qml",
         "qml/RecipientDialog.qml",

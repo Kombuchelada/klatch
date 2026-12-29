@@ -86,10 +86,14 @@ pub struct MessageRow {
     pub can_discard: bool,
     pub reactions: String,
     pub reaction_names: String,
+    /// What I reacted with, by the name the server uses, or empty.
+    pub my_reaction: String,
     pub reply_to: String,
     /// JSON list of [`AttachmentView`].
     pub attachments: String,
     pub bookmarked: bool,
+    /// In milliseconds, because a message can only be edited or unsent for a while.
+    pub date: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -405,6 +409,16 @@ pub fn recipients(
     rows
 }
 
+/// The people in a chat as a JSON list of `[name, address]`.
+pub fn people(chat: &StoredChat, contacts: &Contacts) -> String {
+    let people: Vec<[String; 2]> = chat
+        .participants
+        .iter()
+        .map(|p| [person(p, contacts).name, p.clone()])
+        .collect();
+    serde_json::to_string(&people).expect("plain data serializes")
+}
+
 /// Everything known about a message, as a JSON list of `[label, text]`.
 pub fn message_info(m: &StoredMessage, contacts: &Contacts) -> String {
     let who = person(&m.sender, contacts).name;
@@ -535,6 +549,9 @@ fn only_emoji(text: &str) -> bool {
         && shown.iter().all(|c| is_emoji(*c) || is_emoji_glue(*c))
 }
 
+/// The reactions every Apple device knows, by the names the server uses.
+pub const REACTIONS: [&str; 6] = ["love", "like", "dislike", "laugh", "emphasize", "question"];
+
 /// The symbol for a reaction and whether it is being taken back.
 fn reaction_symbol(m: &StoredMessage) -> Option<(String, bool)> {
     let (removed, name) = match m.reaction.strip_prefix('-') {
@@ -654,6 +671,14 @@ pub fn message_rows(messages: &[StoredMessage], look: &Lookups) -> Vec<MessageRo
     let contacts = look.contacts;
     let today = Local::now().date_naive();
     let mut reactions = reactions(messages, contacts);
+    // Newest first, so the first one found is the one that counts.
+    let mut mine: HashMap<&str, &str> = HashMap::new();
+    for m in messages
+        .iter()
+        .filter(|m| m.from_me && !m.target.is_empty())
+    {
+        mine.entry(&m.target).or_insert(&m.reaction);
+    }
 
     let mut rows: Vec<(MessageRow, &StoredMessage)> = Vec::new();
     for m in messages.iter().filter(|m| m.reaction.is_empty()) {
@@ -692,6 +717,10 @@ pub fn message_rows(messages: &[StoredMessage], look: &Lookups) -> Vec<MessageRo
             can_retry: m.error != 0 && m.from_me && shown.is_empty(),
             reactions: symbols,
             reaction_names: names,
+            my_reaction: mine
+                .get(m.guid.as_str())
+                .filter(|r| REACTIONS.contains(r))
+                .map_or_else(String::new, |r| (*r).to_owned()),
             reply_to: if m.thread.is_empty() {
                 String::new()
             } else {
@@ -709,6 +738,7 @@ pub fn message_rows(messages: &[StoredMessage], look: &Lookups) -> Vec<MessageRo
             },
             avatar: if m.from_me { String::new() } else { who.avatar },
             bookmarked: m.bookmarked,
+            date: m.date,
             ..Default::default()
         };
         rows.push((row, m));

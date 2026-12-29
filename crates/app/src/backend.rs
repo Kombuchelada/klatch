@@ -9,6 +9,7 @@ use std::pin::Pin;
 use cxx_qt::Threading;
 use cxx_qt_lib::{QString, QStringList, QUrl};
 use klatch_core::{
+    api::Act,
     codes,
     engine::{Command, Phase, UiEvent, View},
 };
@@ -59,6 +60,17 @@ pub mod qobject {
         /// Why searching may not find everything yet, or empty.
         #[qproperty(QString, search_limit, cxx_name = "searchLimit")]
         #[qproperty(bool, has_tray, cxx_name = "hasTray")]
+        /// Whether the server can do what needs the Private API.
+        #[qproperty(bool, private_api, cxx_name = "privateApi")]
+        #[qproperty(bool, is_group, cxx_name = "isGroup")]
+        /// Whether the open chat is a group that the first message to it creates.
+        #[qproperty(bool, is_new, cxx_name = "isNew")]
+        /// The id the open chat had while it was new. Changes before `chat` does.
+        #[qproperty(QString, chat_was, cxx_name = "chatWas")]
+        /// Who is in the open chat, as a JSON list of names and addresses.
+        #[qproperty(QString, people)]
+        /// Whether the other person is writing.
+        #[qproperty(bool, typing)]
         type Backend = super::BackendRust;
 
         #[qsignal]
@@ -126,7 +138,34 @@ pub mod qobject {
         fn mark_all_read(&self);
         #[qinvokable]
         #[cxx_name = "sendMessage"]
-        fn send_message(&self, chat: &QString, text: &QString, file_urls: &QStringList);
+        fn send_message(
+            &self,
+            chat: &QString,
+            text: &QString,
+            file_urls: &QStringList,
+            reply_to: &QString,
+        );
+        // Everything from here to `leave` needs the Private API. What isn't about a message is
+        // about the open chat.
+        #[qinvokable]
+        #[cxx_name = "newGroup"]
+        fn new_group(&self, addresses: &QStringList);
+        #[qinvokable]
+        fn react(&self, message: &QString, reaction: &QString);
+        #[qinvokable]
+        fn edit(&self, message: &QString, text: &QString);
+        #[qinvokable]
+        fn unsend(&self, message: &QString);
+        #[qinvokable]
+        #[cxx_name = "tellTyping"]
+        fn tell_typing(&self, on: bool);
+        #[qinvokable]
+        fn rename(&self, name: &QString);
+        #[qinvokable]
+        #[cxx_name = "changePerson"]
+        fn change_person(&self, address: &QString, add: bool);
+        #[qinvokable]
+        fn leave(&self);
         #[qinvokable]
         fn resend(&self, guid: &QString);
         #[qinvokable]
@@ -187,6 +226,12 @@ pub struct BackendRust {
     sms: bool,
     search_limit: QString,
     has_tray: bool,
+    private_api: bool,
+    is_group: bool,
+    is_new: bool,
+    chat_was: QString,
+    people: QString,
+    typing: bool,
 }
 
 fn send(command: Command) {
@@ -228,17 +273,28 @@ impl qobject::Backend {
                     let (guid, title, loading, older) =
                         (c.guid.clone(), c.title.clone(), c.loading, c.has_older);
                     let (draft, choose) = (c.draft.clone(), c.choose_service);
+                    let (was, people) = (c.was.clone(), c.people.clone());
+                    let (is_group, is_new, typing) = (c.is_group, c.is_new, c.typing);
                     thread.queue(move |mut this| {
                         if this.chat().to_string() != guid {
                             this.as_mut().set_sms(false);
                         }
                         this.as_mut().set_choose_service(choose);
+                        this.as_mut().set_is_group(is_group);
+                        this.as_mut().set_is_new(is_new);
+                        this.as_mut().set_people(people.as_str().into());
+                        this.as_mut().set_typing(typing);
+                        this.as_mut().set_chat_was(was.as_str().into());
                         this.as_mut().set_draft(draft.as_str().into());
                         this.as_mut().set_chat(guid.as_str().into());
                         this.as_mut().set_chat_title(title.as_str().into());
                         this.as_mut().set_loading(loading);
                         this.as_mut().set_has_older(older);
                     })
+                }
+                UiEvent::PrivateApi(there) => {
+                    let there = *there;
+                    thread.queue(move |this| this.set_private_api(there))
                 }
                 UiEvent::OpenFile { path, reveal } => {
                     let (path, reveal) = (path.to_string_lossy().into_owned(), *reveal);
@@ -369,7 +425,13 @@ impl qobject::Backend {
         send(Command::View { view, unread });
     }
 
-    fn send_message(&self, chat: &QString, text: &QString, file_urls: &QStringList) {
+    fn send_message(
+        &self,
+        chat: &QString,
+        text: &QString,
+        file_urls: &QStringList,
+        reply_to: &QString,
+    ) {
         let path = |url: &QString| QUrl::from(url).to_local_file();
         send(Command::Send {
             chat: chat.to_string(),
@@ -380,7 +442,58 @@ impl qobject::Backend {
                 .map(|p| p.to_string().into())
                 .collect(),
             sms: *self.sms(),
+            reply_to: reply_to.to_string(),
         });
+    }
+
+    fn new_group(&self, addresses: &QStringList) {
+        send(Command::NewGroup(strings(addresses)));
+    }
+
+    fn react(&self, message: &QString, reaction: &QString) {
+        send(Command::Act(Act::React {
+            chat: self.chat().to_string(),
+            message: message.to_string(),
+            reaction: reaction.to_string(),
+        }));
+    }
+
+    fn edit(&self, message: &QString, text: &QString) {
+        send(Command::Act(Act::Edit {
+            message: message.to_string(),
+            text: text.to_string(),
+        }));
+    }
+
+    fn unsend(&self, message: &QString) {
+        send(Command::Act(Act::Unsend {
+            message: message.to_string(),
+        }));
+    }
+
+    fn tell_typing(&self, on: bool) {
+        send(Command::Typing(on));
+    }
+
+    fn rename(&self, name: &QString) {
+        send(Command::Act(Act::Rename {
+            chat: self.chat().to_string(),
+            name: name.to_string(),
+        }));
+    }
+
+    fn change_person(&self, address: &QString, add: bool) {
+        send(Command::Act(Act::Person {
+            chat: self.chat().to_string(),
+            address: address.to_string(),
+            add,
+        }));
+    }
+
+    fn leave(&self) {
+        send(Command::Act(Act::Leave {
+            chat: self.chat().to_string(),
+        }));
     }
 
     fn resend(&self, guid: &QString) {

@@ -15,7 +15,7 @@ use crate::api::{ApiAttachment, ApiChat, ApiMessage};
 
 /// Changes since the first schema, applied in order. The database's `user_version` says how many
 /// it already has.
-const UPGRADES: [&str; 4] = [
+const UPGRADES: [&str; 5] = [
     // Messages could be stored without their sender. They are only a copy, so the next sync
     // fetches them again; chats stay because they hold what has been read here.
     "DELETE FROM messages; DELETE FROM meta WHERE key IN ('cursor', 'full_refresh');",
@@ -52,6 +52,8 @@ const UPGRADES: [&str; 4] = [
      ALTER TABLE contacts ADD COLUMN full_address TEXT NOT NULL DEFAULT '';
      ALTER TABLE outbox ADD COLUMN sms INTEGER NOT NULL DEFAULT 0;
      DELETE FROM meta WHERE key = 'full_refresh';",
+    // Replies to a particular message.
+    "ALTER TABLE outbox ADD COLUMN reply_to TEXT NOT NULL DEFAULT '';",
 ];
 
 const SCHEMA: &str = "
@@ -131,6 +133,8 @@ pub struct Outgoing {
     pub state: Sending,
     /// Start the chat with a text message instead of an iMessage.
     pub sms: bool,
+    /// The message this answers, or empty.
+    pub reply_to: String,
 }
 
 /// The same split as in Messages: strangers and spam are kept out of the main list.
@@ -641,7 +645,7 @@ impl Store {
             Sending::Unconfirmed(e) => (2, e.as_str()),
         };
         self.db.execute(
-            "INSERT INTO outbox VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            "INSERT INTO outbox VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT (temp_guid) DO UPDATE SET date = ?3, state = ?6, error = ?7",
             params![
                 o.temp_guid,
@@ -651,7 +655,8 @@ impl Store {
                 o.file,
                 state,
                 error,
-                o.sms
+                o.sms,
+                o.reply_to
             ],
         )?;
         Ok(())
@@ -672,6 +677,15 @@ impl Store {
         Ok(())
     }
 
+    /// Hands what is still waiting over to a group that now exists.
+    pub fn move_outbox(&self, from: &str, to: &str) -> Result<()> {
+        self.db
+            .execute("UPDATE outbox SET chat = ? WHERE chat = ?", [to, from])?;
+        self.db
+            .execute("DELETE FROM meta WHERE key = ?", [format!("draft {from}")])?;
+        Ok(())
+    }
+
     /// Whether the Mac has a message with this text from this chat, sent at `date` or later.
     pub fn sent_since(&self, chat: &str, date: i64, text: &str) -> Result<bool> {
         self.db.query_row(
@@ -685,7 +699,8 @@ impl Store {
     /// What is waiting or stuck for a chat, in the order it was written.
     pub fn outbox(&self, chat: &str) -> Result<Vec<Outgoing>> {
         let mut q = self.db.prepare_cached(
-            "SELECT temp_guid, chat, date, text, file, state, error, sms FROM outbox
+            "SELECT temp_guid, chat, date, text, file, state, error, sms, reply_to
+             FROM outbox
              WHERE chat = ? ORDER BY rowid",
         )?;
         q.query_map([chat], |r| {
@@ -701,6 +716,7 @@ impl Store {
                     _ => Sending::Unconfirmed(r.get(6)?),
                 },
                 sms: r.get(7)?,
+                reply_to: r.get(8)?,
             })
         })?
         .collect()

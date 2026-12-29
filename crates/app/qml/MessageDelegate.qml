@@ -30,6 +30,8 @@ Item {
     required property bool canRetry
     required property bool canDiscard
     required property bool bookmarked
+    required property string myReaction
+    required property double date
 
     property bool selecting: false
     property bool selected: false

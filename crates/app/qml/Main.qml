@@ -90,10 +90,19 @@ Kirigami.ApplicationWindow {
         id: conversation
         Kirigami.ColumnView.fillWidth: true
         onForwarding: messages => root.askRecipient(messages)
+        onGroupRequested: groupInfo.createObject(root).open()
     }
 
     RecipientDialog {
         id: recipients
+        allowGroup: Backend.privateApi && messages.length === 0
+        onGroupChosen: addresses => {
+            conversation.saveDraft();
+            conversation.stopSelecting();
+            Backend.newGroup(addresses);
+            root.pageStack.currentIndex = 1;
+            conversation.focusComposer();
+        }
         onChosen: chat => {
             if (messages.length === 0)
                 return root.openChat(chat);
@@ -101,6 +110,19 @@ Kirigami.ApplicationWindow {
             conversation.stopSelecting();
             Backend.forward(messages, chat);
             root.pageStack.currentIndex = 1;
+        }
+    }
+
+    RecipientDialog {
+        id: newPerson
+        onlyPeople: true
+        onChosen: chat => Backend.changePerson(addressOf(chat), true)
+    }
+
+    Component {
+        id: groupInfo
+        GroupDialog {
+            onAddRequested: newPerson.open()
         }
     }
 

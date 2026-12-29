@@ -160,6 +160,7 @@ async fn main() {
         std::env::args().nth(1).as_deref().unwrap_or("4321")
     ))
     .await;
+    s.set_private_api(true);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("after 1970")
