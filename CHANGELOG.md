@@ -1,0 +1,13 @@
+# Changelog
+
+## [0.1.0] - 2026-12-29
+
+The first release.
+
+- Chats, history, photos, files and live messages from a BlueBubbles server.
+- Sending text and files, one message at a time per chat, and never twice without asking.
+- Search through every message, opening the conversation at the one you pick.
+- Separate lists for known senders, unknown senders, spam, drafts and bookmarks, with a switch for unread.
+- Notifications for people you know, which can be answered on the spot, and a tray icon.
+- Copy, forward, bookmark, select several, details and delete for messages.
+- Packages for apt, dnf and pacman, and a Flatpak, for x86-64 and 64-bit ARM.

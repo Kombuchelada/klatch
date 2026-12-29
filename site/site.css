@@ -1,0 +1,18 @@
+/* Klatch's site: only what the shared kit (kit/kombuchelada.css) doesn't cover. */
+
+/* The mug on Klatch's icon. It paints only the plate's top band. */
+:root {
+  --accent: #2a83bd;
+}
+
+/* The icon has a shape of its own, so it needs no ring or rounded corners. */
+.k-pname img.icon, .k-plate-head img.icon { border-radius: 0; box-shadow: none; }
+
+/* A hairline keeps a window's edge visible where it is the same shade as the page. */
+.k-visual img, .shots img { display: block; width: 100%; height: auto; border-radius: 6px; box-shadow: 0 0 0 1px var(--rule); }
+.shots { margin-top: 1.75rem; }
+.shots figure { margin: 0; }
+.shots figcaption { font-size: .9rem; color: var(--graphite); margin-top: .75rem; }
+
+/* Long inline code wraps instead of pushing the page sideways on phones. */
+.k-sec p, .k-sec li, .k-prose p, .k-prose td { overflow-wrap: anywhere; }

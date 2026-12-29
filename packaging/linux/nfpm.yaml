@@ -1,0 +1,142 @@
+# What goes in the .deb, the .rpm and the Arch package. pack.sh runs nfpm with this from the
+# repository root.
+name: klatch
+arch: ${PACKAGE_ARCH}
+platform: linux
+version: ${PACKAGE_VERSION}
+# The package's own revision of that version: raise it to publish a packaging fix.
+release: 1
+section: net
+priority: optional
+maintainer: Kombuchelada <Kombuchelada@users.noreply.github.com>
+vendor: Kombuchelada
+homepage: https://kombuchelada.github.io/klatch/
+license: MIT
+description: |
+  iMessage on Plasma, through your own BlueBubbles server
+  A native KDE client for the messages on your Mac. It needs a Mac that runs
+  BlueBubbles Server, and connects to nothing else.
+
+# The modes are spelled out: a checkout's files can be group-writable.
+contents:
+  - src: build/klatch
+    dst: /usr/bin/klatch
+    file_info:
+      mode: 0755
+  - src: data/io.github.kombuchelada.klatch.desktop
+    dst: /usr/share/applications/io.github.kombuchelada.klatch.desktop
+    file_info:
+      mode: 0644
+  - src: data/io.github.kombuchelada.klatch.metainfo.xml
+    dst: /usr/share/metainfo/io.github.kombuchelada.klatch.metainfo.xml
+    file_info:
+      mode: 0644
+  # Without this file the desktop shows no notifications.
+  - src: data/klatch.notifyrc
+    dst: /usr/share/knotifications6/klatch.notifyrc
+    file_info:
+      mode: 0644
+  - src: data/io.github.kombuchelada.klatch.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/io.github.kombuchelada.klatch.svg
+    file_info:
+      mode: 0644
+  - src: data/io.github.kombuchelada.klatch-unread.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/io.github.kombuchelada.klatch-unread.svg
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/doc/klatch/copyright
+    file_info:
+      mode: 0644
+    packager: deb
+  - src: LICENSE
+    dst: /usr/share/licenses/klatch/LICENSE
+    file_info:
+      mode: 0644
+    packager: rpm
+  - src: LICENSE
+    dst: /usr/share/licenses/klatch/LICENSE
+    file_info:
+      mode: 0644
+    packager: archlinux
+
+# The libraries Klatch is linked to, and the QML modules its interface imports, which nothing
+# would miss until the window failed to open.
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.38)
+      - libgcc-s1
+      - libstdc++6
+      - libqt6core6t64 (>= 6.8)
+      - libqt6gui6
+      - libqt6widgets6
+      - libqt6qml6
+      - libqt6quickcontrols2-6
+      # What lets Qt open a window at all, and draw Klatch's icon.
+      - qt6-qpa-plugins
+      - qt6-svg-plugins
+      - qml6-module-qtquick
+      - qml6-module-qtquick-controls
+      - qml6-module-qtquick-dialogs
+      - qml6-module-qtquick-layouts
+      - qml6-module-org-kde-desktop
+      - qml6-module-org-kde-kirigami
+      - qml6-module-org-kde-kirigamiaddons-components
+      - qml6-module-org-kde-kirigamiaddons-delegates
+      - qml6-module-org-kde-kwindowsystem
+      - qml6-module-org-kde-notifications
+      - breeze-icon-theme
+      # Without the system's certificates it makes no connection at all.
+      - ca-certificates
+    recommends:
+      - qt6-wayland
+      # Where the server's password is kept.
+      - kwallet6 | gnome-keyring
+  rpm:
+    # Fedora's names.
+    depends:
+      - glibc >= 2.38
+      - libgcc_s.so.1()(64bit)
+      - libstdc++.so.6()(64bit)
+      - qt6-qtbase-gui >= 6.8
+      - qt6-qtdeclarative
+      - qt6-qtsvg
+      - kf6-kirigami
+      - kf6-kirigami-addons
+      - kf6-knotifications
+      - kf6-kwindowsystem
+      - kf6-qqc2-desktop-style
+      - breeze-icon-theme
+      - ca-certificates
+    recommends:
+      - qt6-qtwayland
+      - kf6-kwallet
+  archlinux:
+    depends:
+      - glibc
+      - gcc-libs
+      - qt6-base
+      - qt6-declarative
+      - qt6-svg
+      - kirigami
+      - kirigami-addons
+      - knotifications
+      - kwindowsystem
+      - qqc2-desktop-style
+      - breeze-icons
+      - ca-certificates
+    # Arch has no recommended packages: these show as optional dependencies.
+    recommends:
+      - "qt6-wayland: the window on Wayland"
+      - "kwallet: keeps the server's password"
+
+deb:
+  compression: xz
+
+rpm:
+  group: Applications/Internet
+  summary: iMessage on Plasma, through your own BlueBubbles server
+
+archlinux:
+  packager: Kombuchelada <Kombuchelada@users.noreply.github.com>

@@ -1,0 +1,44 @@
+#!/bin/bash
+# Draws docs/images/social-preview.png (1280x640): the picture the site names as its og:image,
+# and the one to upload as the repository's social preview. Needs Chromium, and pngquant if the
+# file should be small. Run it after scripts/pictures, or after changing the words here.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="$root/docs/images/social-preview.png"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+cp "$root/data/io.github.kombuchelada.klatch.svg" "$work/icon.svg"
+cp "$root/docs/images/conversation-light.png" "$root/site/kit/fonts/archivo-latin.woff2" "$work/"
+cat > "$work/preview.html" <<'HTML'
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: "Archivo"; src: url("archivo-latin.woff2") format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; }
+  html, body { margin: 0; width: 1280px; height: 640px; overflow: hidden; }
+  body { position: relative; background: linear-gradient(160deg, #1f5f8d 0%, #10222f 75%); color: #fff; font-family: "Archivo", sans-serif; }
+  .text { position: absolute; left: 72px; top: 92px; width: 500px; }
+  .tile { width: 132px; height: 132px; border-radius: 28px; background: #eff0f1; display: grid; place-items: center; }
+  .tile img { width: 104px; }
+  .name { margin: 30px 0 0; font-size: 84px; font-weight: 850; font-stretch: 115%; line-height: 1; }
+  .tagline { margin: 26px 0 0; font-size: 41px; font-weight: 760; font-stretch: 106%; line-height: 1.14; }
+  .sub { margin: 20px 0 0; font-size: 27px; line-height: 1.35; color: #d5dee5; }
+  .window { position: absolute; left: 620px; top: 84px; width: 960px; border-radius: 10px; box-shadow: 0 24px 70px rgb(0 0 0 / 0.55); }
+</style>
+<div class="text">
+  <div class="tile"><img src="icon.svg" alt=""></div>
+  <p class="name">Klatch</p>
+  <p class="tagline">iMessage on KDE Plasma</p>
+  <p class="sub">A native Linux app for your own BlueBubbles server. Free and open source.</p>
+</div>
+<img class="window" src="conversation-light.png" alt="">
+</html>
+HTML
+chromium --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=1 \
+    --user-data-dir="$work/profile" --no-first-run --allow-file-access-from-files \
+    --virtual-time-budget=5000 --window-size=1280,640 --screenshot="$work/preview.png" \
+    "file://$work/preview.html" 2> /dev/null
+! command -v pngquant > /dev/null || pngquant --force --skip-if-larger --quality 80-100 --output "$work/preview.png" -- "$work/preview.png" || true
+cp "$work/preview.png" "$out"
+echo "Wrote $out"

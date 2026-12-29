@@ -1,0 +1,84 @@
+#!/bin/bash
+# Takes the pictures in docs/images: the app against the demo's invented conversations, in
+# Breeze's light and dark colours. Everything happens on a display, a message bus and a runtime
+# directory of its own, so neither your desktop nor your chats are touched.
+#
+#   scripts/pictures [out-dir]   (default: docs/images)
+#
+# Needs Xvfb, xdotool, ImageMagick, dbus-run-session, and pngquant if the files should be small.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+width=1300 height=860
+
+if [[ -z "${INNER:-}" ]]; then
+    out="$(realpath -m "${1:-$root/docs/images}")"
+    mkdir -p "$out"
+    (cd "$root" && cargo build -q -p klatch && cargo build -q -p klatch-fake-server --example demo)
+    for scheme in light dark; do
+        work="$(mktemp -d)"
+        chmod 700 "$work"
+        # No service directories: nothing gets started that would act on the real session.
+        cat > "$work/bus.conf" <<'BUS'
+<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>
+BUS
+        env -u WAYLAND_DISPLAY -u DISPLAY -u DBUS_SESSION_BUS_ADDRESS -u AT_SPI_BUS_ADDRESS \
+            INNER="$work" SCHEME="$scheme" OUT="$out" NO_AT_BRIDGE=1 XDG_RUNTIME_DIR="$work" \
+            dbus-run-session --config-file="$work/bus.conf" -- "$0" &
+    done
+    wait -n && wait -n
+    exit
+fi
+
+[[ "$XDG_RUNTIME_DIR" == "$INNER" ]] || exit 1
+# shellcheck disable=SC2153 # the outer run sets it
+case "$SCHEME" in
+light) port=4331 display=:71 colors=BreezeLight ;;
+dark) port=4332 display=:72 colors=BreezeDark ;;
+esac
+trap 'kill $(jobs -p) 2> /dev/null; wait 2> /dev/null; rm -rf "$INNER"' EXIT
+
+mkdir -p "$INNER"/{config/klatch,data/icons/hicolor/scalable/apps}
+cp "$root"/data/*.svg "$INNER/data/icons/hicolor/scalable/apps/"
+cp "/usr/share/color-schemes/$colors.colors" "$INNER/config/kdeglobals"
+printf '\n[Icons]\nTheme=%s\n' "$([[ $SCHEME == dark ]] && echo breeze-dark || echo breeze)" >> "$INNER/config/kdeglobals"
+echo "server = \"http://127.0.0.1:$port\"" > "$INNER/config/klatch/config.toml"
+printf '%s' 'p@ss word+100%' > "$INNER/password"
+
+# Far apart, so that no new message arrives halfway.
+"$root/target/debug/examples/demo" "$port" 600 &
+Xvfb "$display" -screen 0 "${width}x$height"x24 > /dev/null 2>&1 &
+sleep 1
+export DISPLAY="$display" QT_QPA_PLATFORM=xcb XDG_CURRENT_DESKTOP=KDE KDE_SESSION_VERSION=6 \
+    KLATCH_DEMO=1 KLATCH_PASSWORD_FILE="$INNER/password" XDG_CONFIG_HOME="$INNER/config" \
+    XDG_DATA_HOME="$INNER/data" XDG_CACHE_HOME="$INNER/cache"
+"$root/target/debug/klatch" 2> "$INNER/log" &
+for _ in $(seq 60); do
+    window="$(xdotool search --onlyvisible --name Klatch 2> /dev/null | tail -n 1 || true)"
+    [[ -n "$window" ]] && break
+    sleep 0.25
+done
+[[ -n "$window" ]] || { cat "$INNER/log" >&2; echo "No window" >&2; exit 1; }
+xdotool windowmove "$window" 0 0 windowsize "$window" "$width" "$height" windowfocus "$window"
+sleep 4 # for the history to arrive
+
+click() { xdotool mousemove "$1" "$2" click "${3:-1}"; sleep 1; }
+shot() {
+    import -window root "$OUT/$1-$SCHEME.png"
+    ! command -v pngquant > /dev/null || pngquant --force --skip-if-larger --quality 85-100 --ext .png "$OUT/$1-$SCHEME.png" || true
+}
+
+click 150 73 # Ana
+xdotool type --delay 20 "On it, see you at 8"
+xdotool mousemove 700 1
+sleep 1
+shot conversation
+click 150 120 # the group
+sleep 1
+xdotool mousemove 700 1
+shot group
+click 130 24 # search
+xdotool type --delay 20 "lake"
+sleep 2
+shot search

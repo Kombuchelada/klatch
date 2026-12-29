@@ -1,0 +1,4 @@
+#!/bin/sh
+# Prints Klatch's version, from the one place it is written.
+set -eu
+sed -n 's/^version = "\(.*\)"$/\1/p' "$(dirname "$0")/../Cargo.toml" | head -n 1 | grep .

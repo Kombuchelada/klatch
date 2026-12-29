@@ -1,52 +1,178 @@
-# KBubbles
+<p align="center">
+  <img src="data/io.github.kombuchelada.klatch.svg" width="128" height="128" alt="Klatch app icon: a coffee mug that is also a speech bubble">
+</p>
 
-A placeholder name for a native Plasma client for your own [BlueBubbles](https://bluebubbles.app)
-server. The interface is Kirigami/QML; everything behind it is Rust. It is not affiliated with
-the BlueBubbles project.
+<h1 align="center">Klatch</h1>
 
-**This is a prototype.** It shows chats, history, pictures and live messages, sends text and
-files, searches everything, and notifies about new messages. Messages can be copied, forwarded,
-bookmarked and deleted. Closing the window leaves it in the tray.
+<p align="center">
+  <a href="https://github.com/Kombuchelada/klatch/actions/workflows/ci.yml"><img src="https://github.com/Kombuchelada/klatch/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="https://github.com/Kombuchelada/klatch/releases/latest"><img src="https://img.shields.io/github/v/release/Kombuchelada/klatch" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Kombuchelada/klatch" alt="License: MIT"></a>
+</p>
 
-What it leaves out, and why:
+<p align="center">
+  <b>iMessage on KDE Plasma, through your own BlueBubbles server.</b><br>
+  A native Linux app that looks and behaves like the rest of your desktop.
+</p>
 
-- Reactions, replies, edits, unsending and typing need the server's Private API, which isn't used.
-- New conversations are with one person. Starting a group needs the Private API too.
-- Bookmarks and deleting are local. Apple devices keep the message.
-- Recently deleted messages, and drafts from Apple devices, aren't in the server's API. The drafts
-  listed here are the ones written here.
-- Reading something here doesn't mark it read on Apple devices. The other way round works.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/conversation-dark.png">
+    <img src="docs/images/conversation-light.png" width="820" alt="Klatch's window in Plasma's Breeze style: a list of chats on the left, and a conversation with a photo, a reaction, a reply and an unsent draft on the right">
+  </picture>
+</p>
 
-![A conversation](docs/light.png)
+[BlueBubbles](https://bluebubbles.app) is a server you run on a Mac that passes its messages on
+to your other devices. Klatch is a client for it, made for Plasma: Kirigami on the outside, Rust
+on the inside. A *klatch* is what you have over coffee: an informal chat.
 
-## Running
+## What it does
 
-    sudo apt install qt6-declarative-dev libkirigami-dev \
-        qml6-module-org-kde-kirigamiaddons-components qml6-module-org-kde-kirigamiaddons-delegates \
-        qml6-module-org-kde-notifications qml6-module-org-kde-kwindowsystem qml6-module-qtquick-dialogs
-    scripts/demo      # invented conversations, nothing real touched
-    scripts/install   # builds a release into ~/.local
+- **Fits in.** Your colors, fonts, icons and dark mode, a tray icon, and Plasma's own
+  notifications and wallet.
+- **Finds everything.** Search goes through every message you have, not only the recent ones, and
+  opens the conversation at the one you pick.
+- **Select text like anywhere else.** Drag over a message. Right-click to copy, forward, bookmark,
+  see its details or delete it, one at a time or several at once.
+- **Strangers stay out of the way.** People you know, unknown senders and spam each have a list of
+  their own, with a switch for unread. Only people you know cause notifications, which you can
+  answer on the spot.
+- **Never sends twice.** If the server doesn't say whether a message went out, Klatch says so and
+  leaves the choice to you.
+- **Usable without telling colors apart.** Unread is bold with a count, a failed message says so
+  in words, and the tray icon gains a dot.
 
-The password is kept in the system keyring. The first run downloads every message in the background,
-so that search can look through them; until that is done, the search results say how far back they
-go. Messages are stored in `~/.local/share/kbubbles`, pictures in `~/.cache/kbubbles`.
+| Search every message | Groups |
+| --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/search-dark.png"><img src="docs/images/search-light.png" width="410" alt="Results for the word lake, from chats and from messages, with the word in bold"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/group-dark.png"><img src="docs/images/group-light.png" width="410" alt="A group conversation: every sender has a name and an avatar, and a message that wasn't delivered offers Send again"></picture> |
 
-## Layout
+The people and conversations in these pictures are invented.
 
-- `crates/core`: server API, sync, SQLite, and turning messages into rows. No Qt.
-- `crates/app`: the QML interface and the thin CXX-Qt bridge to it.
-- `crates/fake-server`: a stand-in BlueBubbles server for the tests and the demo.
+## Install
 
-Rules worth keeping:
+You need a Mac that runs [BlueBubbles Server](https://bluebubbles.app/install/). Klatch asks for
+the server's address and password when it starts.
 
-- Nothing slow on the UI thread. The engine owns the database on its own thread and the UI only
-  receives finished rows.
-- A wrong password is never retried automatically: the server blocks repeated attempts.
-- Nothing is ever sent twice without the user asking. The server can fail to answer about a message
-  that did go out, so such a message is marked "may not have been sent" and left alone.
-- An address is only completed when it is certain whom it reaches. Anything else isn't offered.
-- Strangers and spam never cause notifications.
-- Message text is untrusted, in notifications too. Only `rows::linked`, `rows::hit_row` and
-  `rows::notification` produce HTML. `linked` adds links and `hit_row` bold; nothing else adds markup.
+Add the [Kombuchelada package repository](https://kombuchelada.github.io/packages/) for your
+distribution once, then install `klatch`. It updates with the rest of your system.
 
-`cargo test` runs everything; it needs no server.
+**Debian 13, Ubuntu 26.04, Linux Mint 27**, and later:
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo curl -fsSL -o /etc/apt/keyrings/kombuchelada.asc https://kombuchelada.github.io/packages/key.asc
+echo "deb [signed-by=/etc/apt/keyrings/kombuchelada.asc] https://kombuchelada.github.io/packages/apt stable main" | sudo tee /etc/apt/sources.list.d/kombuchelada.list
+sudo apt update
+sudo apt install klatch
+```
+
+**Fedora:**
+
+```sh
+sudo curl -fsSL -o /etc/yum.repos.d/kombuchelada.repo https://kombuchelada.github.io/packages/rpm/kombuchelada.repo
+sudo dnf install klatch
+```
+
+**Arch Linux:**
+
+```sh
+curl -fsSL https://kombuchelada.github.io/packages/key.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key A268521A4870053F4D8B494E7D226F0F9384A49D
+printf '\n[kombuchelada]\nServer = https://kombuchelada.github.io/packages/arch/$arch\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Sy klatch
+```
+
+**Everything else**, with [Flatpak](https://flatpak.org/setup/):
+
+```sh
+flatpak install https://kombuchelada.github.io/packages/flatpak/klatch.flatpakref
+```
+
+All of them are signed with the key `A268 521A 4870 053F 4D8B  494E 7D22 6F0F 9384 A49D`. Each
+[release](https://github.com/Kombuchelada/klatch/releases) also has the files to download, for
+x86-64 and 64-bit ARM.
+
+## What it leaves out
+
+Klatch works with a server as it comes. Some things need BlueBubbles' Private API, for which macOS
+has to be modified, and Klatch doesn't use it:
+
+- Sending reactions, replies and edits, unsending, and showing when somebody types. Reactions,
+  replies and edits by others are shown.
+- Starting a group. New conversations are with one person.
+- Marking messages as read on your Apple devices. The other way round works: what you read there
+  is read here.
+
+Deleting and bookmarking are local, so your Apple devices keep the message.
+
+## Status
+
+Klatch is new. How far each part has been checked:
+
+| | |
+| --- | --- |
+| Reading, searching and live messages | Used with a real server (BlueBubbles 1.9.12 on macOS 27) |
+| Sending | Tested against the stand-in server in this repository. **A first message to somebody new hasn't been tried through a real one** |
+| Debian 13, Ubuntu 26.04, Fedora, Arch | Every build is installed on each, and signs in to the stand-in server |
+| Plasma 6 on Wayland | Where it's developed |
+| Flatpak | Signs in and syncs from its sandbox. **Its tray icon, notifications and saved password haven't been tried on a real desktop** |
+| 64-bit ARM, and desktops other than Plasma | **Nobody has used it there yet** |
+
+## Good to know
+
+- **Closing the window leaves it in the tray**, so notifications keep coming. Quit with
+  <kbd>Ctrl</kbd>+<kbd>Q</kbd> or from the tray.
+- **It connects to your server and nothing else.** There is no account, no telemetry and no update
+  check.
+- **Your messages are copied to your computer**, into `~/.local/share/klatch`, which only you can
+  read. The password goes in the system's wallet.
+- **Use HTTPS or a private network** such as Tailscale for the server. Its interface takes the
+  password in the address of every request.
+- **The first run downloads your whole history** in the background, so that search can go through
+  it. Until that is done, the results say how far back they go.
+- **A wrong password is never tried twice**, because the server blocks you after a few.
+
+## How it's built
+
+| | |
+| --- | --- |
+| `crates/core` | Rust, no Qt. The server's interface, syncing, SQLite, and turning messages into rows |
+| `crates/app` | Kirigami and QML, with a thin [CXX-Qt](https://github.com/KDAB/cxx-qt) bridge |
+| `crates/fake-server` | A stand-in BlueBubbles server for the tests, the demo and the pictures above |
+
+The window never waits: one engine owns the database on a thread of its own, and hands the window
+finished rows. All of Klatch's own code is safe Rust, but for the bridge to Qt.
+
+```sh
+sudo apt install qt6-declarative-dev qml6-module-org-kde-kirigamiaddons-components \
+    qml6-module-org-kde-kirigamiaddons-delegates qml6-module-org-kde-notifications \
+    qml6-module-org-kde-kwindowsystem qml6-module-org-kde-desktop qml6-module-qtquick-dialogs
+
+scripts/demo               # try it with invented conversations; your own are not touched
+scripts/install            # build it and install it for you alone, in ~/.local
+cargo test                 # needs no server
+scripts/linux-packages.sh  # the .deb, the .rpm and the Arch package
+scripts/flatpak.sh         # the Flatpak
+```
+
+Klatch was built with [Claude Code](https://claude.com/claude-code). [AGENTS.md](AGENTS.md) holds
+the rules it works by, which are good to know before changing anything.
+
+## Support
+
+- **Questions and ideas:** ask in [Discussions](https://github.com/Kombuchelada/kombuchelada.github.io/discussions), one forum for all my projects.
+- **Bugs:** [open an issue](https://github.com/Kombuchelada/klatch/issues/new/choose).
+- **No GitHub account:** [other ways to reach me](https://kombuchelada.github.io/#help).
+
+If Klatch is useful to you, you can [support my work on Ko-fi](https://ko-fi.com/captain_dan).
+
+## Disclaimer
+
+Klatch is an independent project. It is not affiliated with, endorsed by or supported by
+BlueBubbles, KDE or Apple. iMessage and macOS are trademarks of Apple Inc. The names are used here
+only to say what Klatch works with.
+
+## License
+
+[MIT](LICENSE). Use the app and its code however you like, as long as the copyright notice stays
+with it.
