@@ -179,7 +179,7 @@ async fn searching_finds_old_messages_and_opens_them() {
     server.add_chat(CHAT, "", &[ANA]);
     // Further back than the first sync goes, with a page boundary inside equal timestamps.
     let date = 1_600_000_000_000;
-    let text = "Meet me at the café <b>in</b> New York";
+    let text = "After forty minutes of waiting, meet me at the café <b>in</b> New York";
     server.add_message(CHAT, "old", Some(ANA), date, text, json!({}));
     (0..2300).for_each(|i| _ = add(&server, i));
     let app = App::sign_in(&server, PASSWORD);
@@ -191,7 +191,9 @@ async fn searching_finds_old_messages_and_opens_them() {
         _ => None,
     });
     assert_eq!((hit.guid.as_str(), hit.message.as_str()), (CHAT, "old"));
-    assert!(hit.html.contains("<b>café</b> &lt;b&gt;in"), "{}", hit.html);
+    // The list is narrow, so the match comes early.
+    let shown = "…meet me at the <b>café</b> &lt;b&gt;in";
+    assert!(hit.html.starts_with(shown), "{}", hit.html);
 
     app.engine.send(Command::OpenMessage {
         chat: hit.guid,
