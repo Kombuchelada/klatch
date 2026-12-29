@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=KBubbles
+GenericName=iMessage Client
+Comment=Read iMessages through your own BlueBubbles server
+Exec=kbubbles
+Icon=io.github.kbubbles
+Categories=Network;InstantMessaging;Qt;KDE;
+StartupNotify=true

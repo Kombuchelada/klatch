@@ -1,0 +1,10 @@
+#!/bin/sh
+# Builds a release and installs it for the current user under ~/.local.
+set -eu
+cd "$(dirname "$0")/.."
+cargo build --release -p kbubbles
+install -Dm755 target/release/kbubbles ~/.local/bin/kbubbles
+install -Dm644 data/io.github.kbubbles.svg ~/.local/share/icons/hicolor/scalable/apps/io.github.kbubbles.svg
+# The full path, because a desktop session doesn't always have ~/.local/bin on its PATH.
+sed "s|^Exec=.*|Exec=$HOME/.local/bin/kbubbles|" data/io.github.kbubbles.desktop > target/io.github.kbubbles.desktop
+install -Dm644 target/io.github.kbubbles.desktop ~/.local/share/applications/io.github.kbubbles.desktop
