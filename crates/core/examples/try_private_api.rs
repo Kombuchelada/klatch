@@ -5,6 +5,12 @@
 //!
 //! `ADDRESS` is a phone number like +15550100001 or an email address you already have a chat
 //! with. Let them know first. Nothing of what they wrote is printed.
+//!
+//! With two or more addresses it starts a group with them and tries what there is for groups.
+//! Taking somebody out, adding them again and leaving need at least three: Messages doesn't allow
+//! it in a smaller group. If you already have a group with exactly these people, their devices
+//! may show all of this in that one. A name can't be taken away again through the server, so the
+//! group only gets one with TRY_NAME=1.
 
 use std::{
     process::ExitCode,
@@ -89,14 +95,18 @@ impl App {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [server, password, address] = args.as_slice() else {
-        eprintln!("Usage: try_private_api SERVER PASSWORD-FILE ADDRESS");
+    let [server, password, addresses @ ..] = args.as_slice() else {
+        eprintln!("Usage: try_private_api SERVER PASSWORD-FILE ADDRESS...");
         return ExitCode::FAILURE;
     };
+    if addresses.is_empty() {
+        eprintln!("Whom may it write to?");
+        return ExitCode::FAILURE;
+    }
     let password = std::fs::read_to_string(password).expect("a password file");
     let dir = std::env::temp_dir().join(format!("klatch-try-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a folder for the copy of the messages");
-    let failed = run(server, password.trim(), address, &dir);
+    let failed = run(server, password.trim(), addresses, &dir);
     _ = std::fs::remove_dir_all(&dir);
     if failed {
         ExitCode::FAILURE
@@ -105,7 +115,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(server: &str, password: &str, address: &str, dir: &std::path::Path) -> bool {
+fn run(server: &str, password: &str, addresses: &[String], dir: &std::path::Path) -> bool {
     let (tx, events) = channel();
     let paths = Paths {
         config: dir.join("config.toml"),
@@ -133,6 +143,88 @@ fn run(server: &str, password: &str, address: &str, dir: &std::path::Path) -> bo
     if app.failed {
         return true;
     }
+    match addresses {
+        [address] => one_person(&mut app, address, edits),
+        _ => group(&mut app, addresses),
+    }
+    app.failed
+}
+
+fn group(app: &mut App, addresses: &[String]) {
+    app.engine.send(Command::NewGroup(addresses.to_vec()));
+    let Some(new) = app.step("a new group, not created yet", |e| match e {
+        UiEvent::Conversation(c) => (c.is_new && c.is_group).then(|| c.guid.clone()),
+        _ => None,
+    }) else {
+        return;
+    };
+    let run = std::process::id();
+    let text = format!("Klatch test {run}: a new group. Please ignore this and what follows");
+    app.engine.send(Command::Send {
+        chat: new.clone(),
+        text: text.clone(),
+        files: vec![],
+        sms: false,
+        reply_to: String::new(),
+    });
+    let Some((chat, first)) = app.step("the first message creates it", |e| match e {
+        UiEvent::Conversation(c) if c.guid != new && c.is_group && !c.is_new => c
+            .rows
+            .iter()
+            .find(|r| r.from_me && r.text == text && !r.pending && !r.failed)
+            .map(|r| (c.guid.clone(), r.guid.clone())),
+        _ => None,
+    }) else {
+        return;
+    };
+    let named = |app: &mut App, what: &str, name: &str| {
+        app.act(Act::Rename {
+            chat: chat.clone(),
+            name: name.into(),
+        });
+        app.step(what, |e| match e {
+            UiEvent::Conversation(c) => (c.guid == chat && c.title == name).then_some(()),
+            _ => None,
+        });
+    };
+    app.act(Act::React {
+        chat: chat.clone(),
+        message: first.clone(),
+        reaction: "like".into(),
+    });
+    app.row("a reaction", |r| r.guid == first && r.my_reaction == "like");
+    app.send(&chat, &format!("Klatch test {run}: a second message"), "");
+    app.send(&chat, &format!("Klatch test {run}: a reply"), &first);
+    if std::env::var_os("TRY_NAME").is_some() {
+        named(app, "a name", &format!("Klatch test {run}"));
+    } else {
+        println!("skipped naming it, without TRY_NAME");
+    }
+    let [.., last] = addresses else { return };
+    if addresses.len() < 3 {
+        println!("skipped taking somebody out, adding them and leaving: that needs three people");
+        return;
+    }
+    for (add, what) in [(false, "taking somebody out"), (true, "adding them again")] {
+        app.act(Act::Person {
+            chat: chat.clone(),
+            address: last.clone(),
+            add,
+        });
+        app.step(what, |e| match e {
+            UiEvent::Conversation(c) => {
+                (c.guid == chat && c.people.contains(last.as_str()) == add).then_some(())
+            }
+            _ => None,
+        });
+    }
+    app.act(Act::Leave { chat: chat.clone() });
+    app.row("leaving", |r| {
+        r.is_event && r.text == "You left the conversation"
+    });
+}
+
+fn one_person(app: &mut App, address: &str, edits: Option<bool>) {
     // Only a chat that exists, and only the one with exactly this person.
     let ending = format!(";-;{address}");
     app.engine.send(Command::Search(String::new()));
@@ -143,7 +235,7 @@ fn run(server: &str, password: &str, address: &str, dir: &std::path::Path) -> bo
             .map(|r| r.guid.clone()),
         _ => None,
     }) else {
-        return true;
+        return;
     };
     app.engine.send(Command::OpenChat(chat.clone()));
     app.step("the conversation", |e| match e {
@@ -163,7 +255,7 @@ fn run(server: &str, password: &str, address: &str, dir: &std::path::Path) -> bo
         &format!("Klatch test {run}: this mesage gets edited"),
         "",
     ) else {
-        return true;
+        return;
     };
     let guid = first.guid;
     // Set TRY_EDIT for a server whose helper you replaced with a newer one.
@@ -199,5 +291,4 @@ fn run(server: &str, password: &str, address: &str, dir: &std::path::Path) -> bo
         });
         app.row("unsending it", |r| r.guid == reply.guid && r.is_event);
     }
-    app.failed
 }

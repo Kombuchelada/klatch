@@ -11,6 +11,10 @@ Kirigami.Dialog {
 
     signal addRequested
 
+    readonly property var people: Backend.people ? JSON.parse(Backend.people) : []
+    /// Messages keeps smaller groups as they are.
+    readonly property bool canShrink: people.length > 2
+
     title: "Group Info"
     preferredWidth: Kirigami.Units.gridUnit * 22
     standardButtons: Kirigami.Dialog.NoButton
@@ -72,7 +76,7 @@ Kirigami.Dialog {
         }
 
         Repeater {
-            model: Backend.people ? JSON.parse(Backend.people) : []
+            model: dialog.people
             RowLayout {
                 id: person
                 required property var modelData
@@ -99,7 +103,7 @@ Kirigami.Dialog {
                     }
                 }
                 QQC2.ToolButton {
-                    visible: Backend.privateApi
+                    visible: Backend.privateApi && dialog.canShrink
                     icon.name: "list-remove-symbolic"
                     text: "Remove " + person.modelData[0]
                     display: QQC2.AbstractButton.IconOnly
@@ -126,10 +130,19 @@ Kirigami.Dialog {
                 Layout.fillWidth: true
             }
             QQC2.Button {
+                enabled: dialog.canShrink
                 text: "Leave Group…"
                 icon.name: "system-log-out-symbolic"
                 onClicked: dialog.ask("You will no longer get messages from this group, on any of your devices.", "Leave Group", () => Backend.leave())
             }
+        }
+        QQC2.Label {
+            visible: Backend.privateApi && !dialog.canShrink
+            Layout.fillWidth: true
+            text: "Leaving or removing somebody needs at least three others in the group."
+            wrapMode: Text.Wrap
+            font: Kirigami.Theme.smallFont
+            opacity: 0.7
         }
     }
 }
