@@ -1270,7 +1270,7 @@ dependencies = [
 
 [[package]]
 name = "klatch"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cxx",
  "cxx-qt",
@@ -1285,7 +1285,7 @@ dependencies = [
 
 [[package]]
 name = "klatch-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -1309,7 +1309,7 @@ dependencies = [
 
 [[package]]
 name = "klatch-fake-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "base64 0.23.1",

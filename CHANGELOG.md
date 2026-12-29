@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.1.1] - 2026-12-29
+
+- A little space between message bubbles, which used to sit right on top of each other.
+
 ## [0.1.0] - 2026-12-29
 
 The first release.

@@ -47,6 +47,8 @@ Item {
 
     readonly property bool inGroup: sender.length > 0
     readonly property int avatarSpace: inGroup ? Kirigami.Units.iconSizes.medium + Kirigami.Units.largeSpacing : 0
+    /// Between two bubbles of one run, on top of the layouts' own spacing.
+    readonly property int bubbleGap: Kirigami.Units.smallSpacing
     readonly property int maxBubble: Math.min((width - avatarSpace) * 0.75, Kirigami.Units.gridUnit * 32)
 
     implicitHeight: layout.implicitHeight
@@ -109,7 +111,8 @@ Item {
         RowLayout {
             visible: !root.isEvent
             Layout.fillWidth: true
-            Layout.topMargin: root.firstInRun && !root.inGroup ? Kirigami.Units.largeSpacing : 0
+            // In a group, the sender's name is above the first one.
+            Layout.topMargin: !root.firstInRun ? root.bubbleGap : root.inGroup ? 0 : Kirigami.Units.largeSpacing
             spacing: Kirigami.Units.largeSpacing
 
             ContactAvatar {
@@ -142,6 +145,8 @@ Item {
                     model: root.attachments ? JSON.parse(root.attachments) : []
                     AttachmentItem {
                         required property var modelData
+                        required property int index
+                        Layout.topMargin: index > 0 ? root.bubbleGap : 0
                         attachment: modelData
                         maxWidth: Math.min(root.maxBubble, Kirigami.Units.gridUnit * 20)
                         Layout.alignment: root.fromMe ? Qt.AlignRight : Qt.AlignLeft
@@ -152,6 +157,7 @@ Item {
                     id: bubble
 
                     visible: root.body.length > 0
+                    Layout.topMargin: root.attachments ? root.bubbleGap : 0
                     Layout.alignment: root.fromMe ? Qt.AlignRight : Qt.AlignLeft
                     Layout.maximumWidth: root.maxBubble
                     padding: root.bigEmoji ? 0 : Kirigami.Units.largeSpacing
