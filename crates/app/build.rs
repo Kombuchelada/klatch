@@ -14,6 +14,8 @@ fn main() {
         "qml/RecipientDialog.qml",
         "qml/SelectionBar.qml",
         "qml/SignInDialog.qml",
+        "qml/SoundPlayer.qml",
+        "qml/VoiceMessages.qml",
     ]))
     .files(["src/backend.rs", "src/row_model.rs"])
     .build();

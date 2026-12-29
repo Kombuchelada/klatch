@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- Voice messages play inside the conversation. Those recorded on an iPhone used to look like any other file.
+- GIFs move.
+
 ## [0.1.1] - 2026-12-29
 
 - A little space between message bubbles, which used to sit right on top of each other.

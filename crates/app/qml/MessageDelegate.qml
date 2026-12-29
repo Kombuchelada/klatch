@@ -39,6 +39,12 @@ Item {
     /// Exists on the Mac, rather than only here.
     readonly property bool selectable: !isEvent && !pending && !canDiscard
 
+    /// The VoiceMessages that play them. Naming that type here would have Qt's compiler call a
+    /// private function, which no other build of Qt has to have.
+    property var voices
+    // Only worth following the scrolling for if there is something that moves.
+    readonly property bool onScreen: attachments.length > 0 && ListView.view && y + height > ListView.view.contentY && y < ListView.view.contentY + ListView.view.height
+
     signal toggled
     signal menuRequested(string link)
 
@@ -148,6 +154,8 @@ Item {
                         required property int index
                         Layout.topMargin: index > 0 ? root.bubbleGap : 0
                         attachment: modelData
+                        voices: root.voices
+                        onScreen: root.onScreen
                         maxWidth: Math.min(root.maxBubble, Kirigami.Units.gridUnit * 20)
                         Layout.alignment: root.fromMe ? Qt.AlignRight : Qt.AlignLeft
                     }

@@ -93,6 +93,57 @@ fn png(w: u32, h: u32) -> Vec<u8> {
     out
 }
 
+/// The lake again, drifting by. Its colours are cut down to 6 x 7 x 3 levels, and it isn't
+/// compressed: a clear code comes before the codes would get longer.
+fn gif(w: u16, h: u16, frames: u16) -> Vec<u8> {
+    let mut out = b"GIF89a".to_vec();
+    out.extend([w.to_le_bytes(), h.to_le_bytes()].concat());
+    out.extend([0xF6, 0, 0]);
+    for i in 0..128u16 {
+        out.extend([i / 21 * 51, i / 3 % 7 * 42, i % 3 * 127].map(|c| c.min(255) as u8));
+    }
+    out.extend(b"\x21\xFF\x0BNETSCAPE2.0\x03\x01\0\0\0");
+    for frame in 0..frames {
+        out.extend([0x21, 0xF9, 4, 0, 12, 0, 0, 0, 0x2C, 0, 0, 0, 0]);
+        out.extend([w.to_le_bytes(), h.to_le_bytes()].concat());
+        out.extend([0, 7]);
+        let mut codes = Vec::new();
+        for i in 0..u32::from(w) * u32::from(h) {
+            if i % 120 == 0 {
+                codes.push(128);
+            }
+            let (x, y) = (i % u32::from(w), i / u32::from(w));
+            let drift = f32::from(frame) / f32::from(frames) * 0.3;
+            let [r, g, b] = lake(x as f32 / f32::from(w) + drift, y as f32 / f32::from(h));
+            codes.push((r / 51).min(5) * 21 + (g / 42).min(6) * 3 + (b / 86).min(2));
+        }
+        codes.push(129);
+        for block in codes.chunks(255) {
+            out.push(block.len() as u8);
+            out.extend(block);
+        }
+        out.push(0);
+    }
+    out.push(0x3B);
+    out
+}
+
+/// A falling and rising tone, as a WAV file.
+fn voice(seconds: u32) -> Vec<u8> {
+    let (rate, len) = (8000u32, 8000 * seconds);
+    let mut out = b"RIFF".to_vec();
+    out.extend((36 + len).to_le_bytes());
+    out.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    out.extend([rate.to_le_bytes(), rate.to_le_bytes()].concat());
+    out.extend(b"\x01\0\x08\0data");
+    out.extend(len.to_le_bytes());
+    out.extend((0..len).map(|i| {
+        let t = i as f32 / rate as f32;
+        (128.0 + 30.0 * (t * 1400.0 + 60.0 * (t * 3.0).sin()).sin()) as u8
+    }));
+    out
+}
+
 const LIVE: [&str; 5] = [
     "Has anybody seen the tent pegs?",
     "Found them",
@@ -293,6 +344,29 @@ async fn main() {
         json!({}),
     );
     s.set_unread(&unread, true);
+    s.add_file("voice-1", "audio/mp3", voice(7));
+    s.add_file("gif-1", "image/gif", gif(240, 160, 24));
+    // A recorded message has no type.
+    for (id, file) in [
+        (
+            "voice-1",
+            json!({"transferName": "Audio Message.caf", "totalBytes": 56_044}),
+        ),
+        (
+            "gif-1",
+            json!({"transferName": "lake.gif", "mimeType": "image/gif", "totalBytes": 926_000, "width": 240, "height": 160}),
+        ),
+    ] {
+        let mut file = file;
+        file["guid"] = json!(id);
+        say(
+            ben_chat,
+            Some(ben),
+            now - 181 * MIN,
+            "\u{fffc}",
+            json!({"attachments": [file]}),
+        );
+    }
     let names = [
         ("Dana Whitfield", "Sounds good, see you then"),
         ("Élodie Marchand", "I found your umbrella"),
