@@ -276,7 +276,7 @@ async fn main() {
         let phone = format!("+1646555{:04}", 100 + i);
         let guid = format!("any;-;{phone}");
         s.add_chat(&guid, "", &[&phone]);
-        say(
+        let id = say(
             &guid,
             Some(&phone),
             now - (4 + i) * DAY,
@@ -284,6 +284,7 @@ async fn main() {
             json!({}),
         );
         s.set_filtered(&guid, if i % 5 == 0 { 2 } else { 1 });
+        s.set_unread(&id, i < 3);
     }
 
     // Seconds between new messages.
