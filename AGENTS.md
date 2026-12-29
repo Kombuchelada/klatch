@@ -44,7 +44,9 @@ scripts/flatpak.sh && scripts/flatpak-check.sh
 
 - Tests, demos and pictures use the stand-in server and invented people. Never put a real name,
   number, message or server address in the repository, an issue or a log.
-- Never send a message through a real server. `scripts/demo` is there to try sending.
+- Never send a message through a real server. `scripts/demo` is there to try sending. The one
+  exception is `cargo run -p klatch-core --example try_private_api`, which writes to one person the
+  maintainer named for it.
 - `KLATCH_DEMO=1` keeps a copy from taking over the running app's place on the desktop, and
   `KLATCH_PASSWORD_FILE` from touching the wallet.
 

@@ -156,7 +156,13 @@ fn run(server: &str, password: &str, address: &str, dir: &std::path::Path) -> bo
     app.engine.send(Command::Typing(true));
     std::thread::sleep(Duration::from_secs(4));
 
-    let Some(first) = app.send(&chat, "Klatch test: this mesage gets edited", "") else {
+    // Every run has its own texts, so that it can't mistake an earlier one for its own.
+    let run = std::process::id();
+    let Some(first) = app.send(
+        &chat,
+        &format!("Klatch test {run}: this mesage gets edited"),
+        "",
+    ) else {
         return true;
     };
     let guid = first.guid;
@@ -164,7 +170,7 @@ fn run(server: &str, password: &str, address: &str, dir: &std::path::Path) -> bo
     if edits == Some(true) || std::env::var_os("TRY_EDIT").is_some() {
         app.act(Act::Edit {
             message: guid.clone(),
-            text: "Klatch test: this message was edited".into(),
+            text: format!("Klatch test {run}: this message was edited"),
         });
         app.row("the edit", |r| {
             r.guid == guid && r.text.ends_with("was edited")
@@ -183,7 +189,11 @@ fn run(server: &str, password: &str, address: &str, dir: &std::path::Path) -> bo
             r.guid == guid && (r.my_reaction == "love") == there
         });
     }
-    if let Some(reply) = app.send(&chat, "Klatch test: a reply that gets unsent", &guid) {
+    if let Some(reply) = app.send(
+        &chat,
+        &format!("Klatch test {run}: a reply that gets unsent"),
+        &guid,
+    ) {
         app.act(Act::Unsend {
             message: reply.guid.clone(),
         });
