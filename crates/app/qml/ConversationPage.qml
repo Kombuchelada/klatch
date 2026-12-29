@@ -66,7 +66,7 @@ Kirigami.ScrollablePage {
         const mine = Backend.privateApi && delegate.selectable && delegate.fromMe && !delegate.failed;
         const minutes = (Date.now() - delegate.date) / 60000;
         // How long Messages allows it.
-        menu.canEdit = mine && minutes < 15 && delegate.body.length > 0;
+        menu.canEdit = mine && Backend.canEdit && minutes < 15 && delegate.body.length > 0;
         menu.canUnsend = mine && minutes < 2;
         menu.popup();
     }

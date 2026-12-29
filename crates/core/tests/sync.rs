@@ -609,7 +609,7 @@ async fn the_private_api_is_used_when_it_is_there_and_only_then() {
     server.set_private_api(true);
     app.engine.send(Command::Active(true));
     app.wait("the Private API", |e| {
-        matches!(e, UiEvent::PrivateApi(true)).then_some(())
+        matches!(e, UiEvent::PrivateApi(p) if p.there && p.edits).then_some(())
     });
     let row = |what: &str, guid: &str, ready: &dyn Fn(&MessageRow) -> bool| {
         app.wait(what, |e| match e {
@@ -623,10 +623,19 @@ async fn the_private_api_is_used_when_it_is_there_and_only_then() {
     row("it taken back", "m0", &|r| {
         r.my_reaction.is_empty() && r.reactions.is_empty()
     });
-    app.engine.send(Command::Act(Act::Edit {
-        message: "m1".into(),
-        text: "hello".into(),
-    }));
+    let edit = || {
+        app.engine.send(Command::Act(Act::Edit {
+            message: "m1".into(),
+            text: "hello".into(),
+        }));
+    };
+    server.set_sending(Sending::NoAnswer);
+    edit();
+    app.wait("that nothing was edited", |e| {
+        matches!(e, UiEvent::Notice(_)).then_some(())
+    });
+    server.set_sending(Sending::Works);
+    edit();
     row("the edit", "m1", &|r| r.text == "hello");
     app.engine.send(Command::Act(Act::Unsend {
         message: "m1".into(),
@@ -665,6 +674,7 @@ async fn the_private_api_is_used_when_it_is_there_and_only_then() {
     let expected = [
         "love m0".to_owned(),
         "-love m0".into(),
+        "edit m1 hello".into(),
         "edit m1 hello".into(),
         "unsend m1".into(),
         format!("typing {CHAT}"),

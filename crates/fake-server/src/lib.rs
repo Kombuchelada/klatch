@@ -93,7 +93,7 @@ impl Server {
                 get(|State(s): State<Self>| async move {
                     let there = s.lock().private_api;
                     ok(json!({
-                        "server_version": "1.9.12", "private_api": there,
+                        "server_version": "1.9.12", "os_version": "15.6.1", "private_api": there,
                         "helper_connected": there,
                     }))
                 }),
@@ -453,6 +453,7 @@ async fn change_message(
         return *no;
     }
     let mut data = s.lock();
+    let failing = data.sending != Sending::Works;
     let Some(message) = data
         .messages
         .iter_mut()
@@ -460,11 +461,17 @@ async fn change_message(
     else {
         return refuse("Selected message does not exist!");
     };
-    message["text"] = json!(text);
-    message["dateEdited"] = json!(now());
-    if what == "unsend" {
-        message["dateRetracted"] = json!(now());
+    if failing {
+        // As seen on macOS 27: Messages crashed, and this is all the server knows.
+        return ok(message.clone()).into_response();
     }
+    message["dateEdited"] = json!(now());
+    // An unsent message is only empty: nothing sets `dateRetracted`.
+    message["text"] = if what == "unsend" {
+        Value::Null
+    } else {
+        json!(text)
+    };
     ok(message.clone()).into_response()
 }
 

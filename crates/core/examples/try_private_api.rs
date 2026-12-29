@@ -1,0 +1,193 @@
+//! Tries what needs the Private API against a real server, the way the app does it. It sends a
+//! few real messages, to the one person given and nobody else:
+//!
+//!     cargo run -p klatch-core --example try_private_api -- SERVER PASSWORD-FILE ADDRESS
+//!
+//! `ADDRESS` is a phone number like +15550100001 or an email address you already have a chat
+//! with. Let them know first. Nothing of what they wrote is printed.
+
+use std::{
+    process::ExitCode,
+    sync::mpsc::{Receiver, channel},
+    time::{Duration, Instant},
+};
+
+use klatch_core::{
+    api::Act,
+    config::Paths,
+    engine::{Command, Conversation, Handle, Phase, UiEvent, spawn},
+    rows::MessageRow,
+};
+
+struct App {
+    engine: Handle,
+    events: Receiver<UiEvent>,
+    failed: bool,
+}
+
+impl App {
+    /// Waits for something to happen, and says how that went.
+    fn step<T>(&mut self, what: &str, pick: impl Fn(&UiEvent) -> Option<T>) -> Option<T> {
+        let started = Instant::now();
+        let mut why = "nothing happened for 75 seconds".to_owned();
+        while let Some(left) = Duration::from_secs(75).checked_sub(started.elapsed()) {
+            let Ok(event) = self.events.recv_timeout(left) else {
+                break;
+            };
+            if let Some(found) = pick(&event) {
+                println!("ok      {what} ({:.1} s)", started.elapsed().as_secs_f32());
+                return Some(found);
+            }
+            if let UiEvent::Notice(notice) = event {
+                why = notice;
+                break;
+            }
+        }
+        println!("FAILED  {what}: {why}");
+        self.failed = true;
+        None
+    }
+
+    fn row(&mut self, what: &str, ready: impl Fn(&MessageRow) -> bool) -> Option<MessageRow> {
+        self.step(what, |e| match e {
+            UiEvent::Conversation(c) => c.rows.iter().find(|r| ready(r)).cloned(),
+            _ => None,
+        })
+    }
+
+    fn act(&self, act: Act) {
+        self.engine.send(Command::Act(act));
+    }
+
+    fn send(&mut self, chat: &str, text: &str, reply_to: &str) -> Option<MessageRow> {
+        self.engine.send(Command::Send {
+            chat: chat.into(),
+            text: text.into(),
+            files: vec![],
+            sms: false,
+            reply_to: reply_to.into(),
+        });
+        let what = if reply_to.is_empty() {
+            "a message"
+        } else {
+            "a reply"
+        };
+        let row = self.row(what, |r| {
+            r.from_me
+                && r.text == text
+                && !r.pending
+                && r.reply_to.is_empty() == reply_to.is_empty()
+        })?;
+        if row.failed {
+            println!("FAILED  it says: {} {}", row.status, row.error);
+            self.failed = true;
+            return None;
+        }
+        Some(row)
+    }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let [server, password, address] = args.as_slice() else {
+        eprintln!("Usage: try_private_api SERVER PASSWORD-FILE ADDRESS");
+        return ExitCode::FAILURE;
+    };
+    let password = std::fs::read_to_string(password).expect("a password file");
+    let dir = std::env::temp_dir().join(format!("klatch-try-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a folder for the copy of the messages");
+    let failed = run(server, password.trim(), address, &dir);
+    _ = std::fs::remove_dir_all(&dir);
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn run(server: &str, password: &str, address: &str, dir: &std::path::Path) -> bool {
+    let (tx, events) = channel();
+    let paths = Paths {
+        config: dir.join("config.toml"),
+        database: dir.join("messages.db"),
+        cache: dir.to_owned(),
+    };
+    let mut app = App {
+        engine: spawn(paths, move |e| _ = tx.send(e)),
+        events,
+        failed: false,
+    };
+    app.engine.send(Command::SignIn {
+        server: server.into(),
+        password: password.into(),
+        remember: false,
+    });
+    let edits = app.step("the server has the Private API", |e| match e {
+        UiEvent::PrivateApi(p) => p.there.then_some(p.edits),
+        _ => None,
+    });
+    app.step("signed in and up to date", |e| match e {
+        UiEvent::Status(s) => (s.phase == Phase::Online).then_some(()),
+        _ => None,
+    });
+    if app.failed {
+        return true;
+    }
+    // Only a chat that exists, and only the one with exactly this person.
+    let ending = format!(";-;{address}");
+    app.engine.send(Command::Search(String::new()));
+    let Some(chat) = app.step("the chat", |e| match e {
+        UiEvent::Chats(rows) => rows
+            .iter()
+            .find(|r| r.guid.ends_with(&ending))
+            .map(|r| r.guid.clone()),
+        _ => None,
+    }) else {
+        return true;
+    };
+    app.engine.send(Command::OpenChat(chat.clone()));
+    app.step("the conversation", |e| match e {
+        UiEvent::Conversation(Conversation { guid, loading, .. }) => {
+            (*guid == chat && !loading).then_some(())
+        }
+        _ => None,
+    });
+    // Both of these only show on the other side.
+    app.engine.send(Command::Typing(true));
+    std::thread::sleep(Duration::from_secs(4));
+
+    let Some(first) = app.send(&chat, "Klatch test: this mesage gets edited", "") else {
+        return true;
+    };
+    let guid = first.guid;
+    // Set TRY_EDIT for a server whose helper you replaced with a newer one.
+    if edits == Some(true) || std::env::var_os("TRY_EDIT").is_some() {
+        app.act(Act::Edit {
+            message: guid.clone(),
+            text: "Klatch test: this message was edited".into(),
+        });
+        app.row("the edit", |r| {
+            r.guid == guid && r.text.ends_with("was edited")
+        });
+    } else {
+        println!("skipped the edit, because this server's helper would crash Messages");
+    }
+    for (reaction, what) in [("love", "a reaction"), ("-love", "taking it back")] {
+        app.act(Act::React {
+            chat: chat.clone(),
+            message: guid.clone(),
+            reaction: reaction.into(),
+        });
+        let there = !reaction.starts_with('-');
+        app.row(what, |r| {
+            r.guid == guid && (r.my_reaction == "love") == there
+        });
+    }
+    if let Some(reply) = app.send(&chat, "Klatch test: a reply that gets unsent", &guid) {
+        app.act(Act::Unsend {
+            message: reply.guid.clone(),
+        });
+        app.row("unsending it", |r| r.guid == reply.guid && r.is_event);
+    }
+    app.failed
+}

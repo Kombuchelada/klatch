@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - For servers with BlueBubbles' Private API: reactions, replies, editing, unsending, typing indicators, starting and managing groups, and marking messages as read on your Apple devices. Klatch notices by itself whether the server can do it.
+- Messages that were unsent say so. They used to disappear without a trace.
 - Group Info shows who is in a group, on every server.
 - When choosing whom to write to, people from your contacts are no longer listed under "Chats".
 

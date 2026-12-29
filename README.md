@@ -99,7 +99,9 @@ Klatch works with a server as it comes. If yours also has BlueBubbles'
 can do more:
 
 - React to messages and reply to a particular one.
-- Edit a message for 15 minutes, and unsend it for 2.
+- Edit a message for 15 minutes, and unsend it for 2. Klatch doesn't offer editing with BlueBubbles
+  Server up to 1.9.12 on macOS 26 or later, because there it
+  [crashes Messages](https://github.com/BlueBubblesApp/bluebubbles-server/issues/898).
 - Start a group, rename it, add and remove people, and leave it.
 - Show when somebody types, and tell people you know when you do.
 - Mark messages as read on your Apple devices when you read them here. The sender then gets a read

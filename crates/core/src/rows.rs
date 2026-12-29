@@ -240,7 +240,7 @@ fn balloon_label(balloon: &str) -> &'static str {
 
 /// What a message says in a single line.
 fn summary(m: &StoredMessage) -> String {
-    if m.date_retracted.is_some() {
+    if m.is_unsent() {
         return "Unsent message".into();
     }
     let text = clean(&m.text);
@@ -641,7 +641,7 @@ fn event_text(m: &StoredMessage, contacts: &Contacts, other: Option<String>) -> 
     };
     let other = other.map_or_else(|| "someone".to_owned(), |a| first_name(&a, contacts));
     Some(match (m.item_type, m.group_action) {
-        (0, _) if m.date_retracted.is_some() => format!("{who} unsent a message"),
+        (0, _) if m.is_unsent() => format!("{who} unsent a message"),
         (1, 0) => format!("{who} added {other}"),
         (1, _) => format!("{who} removed {other}"),
         (2, _) if m.group_title.is_empty() => format!("{who} removed the conversation name"),

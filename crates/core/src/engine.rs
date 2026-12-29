@@ -31,7 +31,7 @@ use tokio::{
 
 use crate::{
     api::{
-        self, Act, Api, ApiAttachment, ApiChat, ApiContact, ApiError, ApiMessage, SendError,
+        Act, Api, ApiAttachment, ApiChat, ApiContact, ApiError, ApiMessage, PrivateApi, SendError,
         file_name,
     },
     attachments::{self, Files},
@@ -227,7 +227,7 @@ pub struct Conversation {
 pub enum UiEvent {
     Status(Status),
     /// Whether the server can do what needs the Private API.
-    PrivateApi(bool),
+    PrivateApi(PrivateApi),
     Chats(Vec<ChatRow>),
     Counts(Counts),
     /// Why searching may not find everything yet, or nothing once it does.
@@ -283,7 +283,7 @@ enum Msg {
         act: Act,
         result: Result<Value, ApiError>,
     },
-    PrivateApi(bool),
+    PrivateApi(PrivateApi),
     /// Nothing more was heard since the typing with this number.
     TypingOver(String, u64),
     File {
@@ -295,8 +295,7 @@ enum Msg {
 
 enum Link {
     Connecting,
-    /// Whether the server has the Private API.
-    Connected(bool),
+    Connected(PrivateApi),
     Event(String, Value),
     Lost(String),
     Refused(String),
@@ -415,7 +414,7 @@ struct Engine {
     chat: Option<OpenChat>,
     /// The last group created here, as its id before and after.
     became: (String, String),
-    private_api: bool,
+    private_api: PrivateApi,
     /// The chat that was told I am writing.
     typing_to: Option<String>,
     /// Keeps "stopped" from overtaking "started".
@@ -487,7 +486,7 @@ impl Engine {
             notified: BTreeSet::new(),
             chat: None,
             became: Default::default(),
-            private_api: false,
+            private_api: PrivateApi::default(),
             typing_to: None,
             typing_turn: Arc::default(),
             typing: HashMap::new(),
@@ -556,7 +555,7 @@ impl Engine {
                 Err(e) => self.sent(&temp_guid, &chat, Err(e))?,
             },
             Msg::Acted { act, result } => self.acted(&act, result)?,
-            Msg::PrivateApi(there) => self.set_private_api(there),
+            Msg::PrivateApi(private_api) => self.set_private_api(private_api),
             Msg::TypingOver(who, number) => {
                 if self.typing.get(&who) == Some(&number) {
                     self.typing.remove(&who);
@@ -701,7 +700,7 @@ impl Engine {
             }
             Command::Act(act) => self.act(act),
             Command::Typing(on) => {
-                let chat = self.chat.as_ref().filter(|_| on && self.private_api);
+                let chat = self.chat.as_ref().filter(|_| on && self.private_api.there);
                 let to = match chat {
                     Some(c) => self.find_chat(&c.guid)?,
                     None => None,
@@ -786,7 +785,7 @@ impl Engine {
     /// Marks a chat as read, and with the Private API on the Mac too. That tells the sender, if
     /// the Mac is set to do so.
     fn read(&self, guid: &str) -> Result<()> {
-        let news = self.private_api
+        let news = self.private_api.there
             && self
                 .find_chat(guid)?
                 .is_some_and(|c| c.unread > 0 && c.category != Category::Spam);
@@ -833,6 +832,13 @@ impl Engine {
                 if let Act::React { .. } | Act::Edit { .. } | Act::Unsend { .. } = act
                     && let Ok(message) = serde_json::from_value::<ApiMessage>(data)
                 {
+                    // The server can say it worked although Messages never changed anything.
+                    if let Act::Edit { text, .. } = act
+                        && message.text.as_deref().map(str::trim) != Some(text.trim())
+                    {
+                        let why = "The Mac didn't change the message.";
+                        (self.ui)(UiEvent::Notice(why.into()));
+                    }
                     let chat = match act {
                         Act::React { chat, .. } => Some(chat.as_str()),
                         _ => None,
@@ -862,12 +868,12 @@ impl Engine {
         }
     }
 
-    fn set_private_api(&mut self, there: bool) {
-        self.private_api = there;
-        if !there {
+    fn set_private_api(&mut self, private_api: PrivateApi) {
+        self.private_api = private_api;
+        if !private_api.there {
             self.typing_to = None;
         }
-        (self.ui)(UiEvent::PrivateApi(there));
+        (self.ui)(UiEvent::PrivateApi(private_api));
     }
 
     /// Messages on the Mac can lose it, or get it back, at any time.
@@ -878,7 +884,7 @@ impl Engine {
         let tx = self.tx.clone();
         tokio::spawn(async move {
             if let Ok(info) = api.server_info().await {
-                _ = tx.send(Msg::PrivateApi(api::has_private_api(&info)));
+                _ = tx.send(Msg::PrivateApi(PrivateApi::of(&info)));
             }
         });
     }
@@ -1839,7 +1845,7 @@ async fn stay_connected(api: Api, retry: Arc<Notify>, send: impl Fn(Link)) {
             Err(e) => e.to_string(),
             Ok(info) => match Socket::connect(&api).await {
                 Ok(socket) => {
-                    send(Link::Connected(api::has_private_api(&info)));
+                    send(Link::Connected(PrivateApi::of(&info)));
                     listen(socket, &send).await
                 }
                 Err(e) => e,

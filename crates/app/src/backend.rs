@@ -62,6 +62,8 @@ pub mod qobject {
         #[qproperty(bool, has_tray, cxx_name = "hasTray")]
         /// Whether the server can do what needs the Private API.
         #[qproperty(bool, private_api, cxx_name = "privateApi")]
+        /// Whether that includes editing messages.
+        #[qproperty(bool, can_edit, cxx_name = "canEdit")]
         #[qproperty(bool, is_group, cxx_name = "isGroup")]
         /// Whether the open chat is a group that the first message to it creates.
         #[qproperty(bool, is_new, cxx_name = "isNew")]
@@ -227,6 +229,7 @@ pub struct BackendRust {
     search_limit: QString,
     has_tray: bool,
     private_api: bool,
+    can_edit: bool,
     is_group: bool,
     is_new: bool,
     chat_was: QString,
@@ -292,9 +295,12 @@ impl qobject::Backend {
                         this.as_mut().set_has_older(older);
                     })
                 }
-                UiEvent::PrivateApi(there) => {
-                    let there = *there;
-                    thread.queue(move |this| this.set_private_api(there))
+                UiEvent::PrivateApi(p) => {
+                    let p = *p;
+                    thread.queue(move |mut this| {
+                        this.as_mut().set_private_api(p.there);
+                        this.as_mut().set_can_edit(p.edits);
+                    })
                 }
                 UiEvent::OpenFile { path, reveal } => {
                     let (path, reveal) = (path.to_string_lossy().into_owned(), *reveal);

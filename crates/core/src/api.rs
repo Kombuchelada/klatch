@@ -227,11 +227,31 @@ impl Act {
     }
 }
 
-/// Whether the server can carry out an [`Act`] right now.
-pub fn has_private_api(server_info: &Value) -> bool {
-    ["private_api", "helper_connected"]
-        .iter()
-        .all(|key| server_info[key].as_bool() == Some(true))
+/// Which [`Act`]s the server can carry out right now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PrivateApi {
+    pub there: bool,
+    pub edits: bool,
+}
+
+impl PrivateApi {
+    pub fn of(server_info: &Value) -> Self {
+        let there = ["private_api", "helper_connected"]
+            .iter()
+            .all(|key| server_info[key].as_bool() == Some(true));
+        let version = |key: &str| -> Vec<u32> {
+            let text = server_info[key].as_str().unwrap_or("");
+            text.split('.').map_while(|n| n.parse().ok()).collect()
+        };
+        // Editing takes Messages down there, and the server says it worked:
+        // https://github.com/BlueBubblesApp/bluebubbles-server/issues/898
+        let crashes =
+            version("os_version") >= vec![26] && version("server_version") <= vec![1, 9, 12];
+        Self {
+            there,
+            edits: there && !crashes,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -602,4 +622,33 @@ pub fn encode(segment: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editing_is_not_offered_where_it_crashes_messages() {
+        for (macos, server, edits) in [
+            ("27.3.1", "1.9.12", false),
+            ("26.0", "1.9.9", false),
+            ("15.6.1", "1.9.12", true),
+            ("27.3.1", "1.9.13", true),
+            ("27.3.1", "2.0.0", true),
+        ] {
+            let mut info = json!({
+                "os_version": macos, "server_version": server, "private_api": true,
+                "helper_connected": true,
+            });
+            let there = PrivateApi::of(&info);
+            assert_eq!(
+                (there.there, there.edits),
+                (true, edits),
+                "{macos} {server}"
+            );
+            info["helper_connected"] = json!(false);
+            assert_eq!(PrivateApi::of(&info), PrivateApi::default());
+        }
+    }
 }

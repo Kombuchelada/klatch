@@ -111,6 +111,16 @@ pub struct StoredMessage {
     pub sending: Option<Sending>,
 }
 
+impl StoredMessage {
+    /// macOS doesn't mark these: it empties the message, and calls that an edit.
+    pub fn is_unsent(&self) -> bool {
+        self.date_retracted.is_some()
+            || self.date_edited.is_some()
+                && self.text.trim().is_empty()
+                && self.attachments.is_empty()
+    }
+}
+
 /// How far sending a message from this computer has got.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sending {
