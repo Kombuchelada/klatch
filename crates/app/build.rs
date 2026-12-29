@@ -7,6 +7,9 @@ fn main() {
         "qml/ConversationPage.qml",
         "qml/MessageDelegate.qml",
         "qml/AttachmentItem.qml",
+        "qml/Composer.qml",
+        "qml/ContactAvatar.qml",
+        "qml/Notifier.qml",
         "qml/SignInDialog.qml",
     ]))
     .files(["src/backend.rs", "src/row_model.rs"])

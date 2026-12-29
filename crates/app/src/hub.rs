@@ -19,6 +19,42 @@ pub fn listen(listener: impl Fn(&UiEvent) + Send + 'static) {
         .push(Box::new(listener));
 }
 
+/// Things the desktop asks of the window. Tokens prove to it that the user asked.
+#[derive(Clone)]
+pub enum Desktop {
+    Show(String),
+    /// Show the window, or hide it if it's in front.
+    Toggle(String),
+    Quit,
+    /// Whether there is a tray for the icon to be in.
+    Tray(bool),
+}
+
+struct Window {
+    react: Option<Box<dyn Fn(Desktop) + Send>>,
+    /// Told before there was a window.
+    early: Vec<Desktop>,
+}
+
+static WINDOW: Mutex<Window> = Mutex::new(Window {
+    react: None,
+    early: Vec::new(),
+});
+
+pub fn on_desktop(react: impl Fn(Desktop) + Send + 'static) {
+    let mut window = WINDOW.lock().expect("reacting doesn't panic");
+    window.early.drain(..).for_each(&react);
+    window.react = Some(Box::new(react));
+}
+
+pub fn tell(what: Desktop) {
+    let mut window = WINDOW.lock().expect("reacting doesn't panic");
+    match &window.react {
+        Some(react) => react(what),
+        None => window.early.push(what),
+    }
+}
+
 /// The engine, started on first use.
 pub fn engine() -> Result<&'static Handle, &'static str> {
     ENGINE

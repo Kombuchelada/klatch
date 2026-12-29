@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls as QQC2
 import org.kde.kirigami as Kirigami
+import org.kde.kwindowsystem
 import io.github.kbubbles
 
 Kirigami.ApplicationWindow {
@@ -17,7 +18,55 @@ Kirigami.ApplicationWindow {
     pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.ToolBar
     pageStack.columnView.columnResizeMode: pageStack.wideMode ? Kirigami.ColumnView.DynamicColumns : Kirigami.ColumnView.SingleColumn
 
+    property bool quitting: false
+
     onActiveChanged: Backend.setActive(active)
+    // Notifications need the app running, so closing the window leaves it in the tray.
+    onClosing: close => {
+        // Quitting closes the window too, and refusing that would cancel it.
+        if (quitting)
+            return;
+        close.accepted = false;
+        if (Backend.hasTray) {
+            conversation.saveDraft();
+            root.hide();
+        } else {
+            root.quit();
+        }
+    }
+
+    function bringUp(token) {
+        root.show();
+        if (token)
+            KWindowSystem.setCurrentXdgActivationToken(token);
+        root.raise();
+        KWindowSystem.activateWindow(root);
+    }
+    function openChat(guid) {
+        conversation.saveDraft();
+        Backend.openChat(guid);
+        root.pageStack.currentIndex = 1;
+        conversation.focusComposer();
+    }
+    function quit() {
+        conversation.saveDraft();
+        quitting = true;
+        quitSoon.start();
+    }
+
+    // A moment for the draft to be written.
+    Timer {
+        id: quitSoon
+        interval: 100
+        onTriggered: Qt.quit()
+    }
+
+    Notifier {
+        onOpened: (chat, token) => {
+            root.bringUp(token);
+            root.openChat(chat);
+        }
+    }
     Component.onCompleted: {
         pageStack.currentIndex = 0;
         Backend.start();
@@ -25,10 +74,7 @@ Kirigami.ApplicationWindow {
 
     ChatListPage {
         id: chatList
-        onChosen: guid => {
-            Backend.openChat(guid);
-            root.pageStack.currentIndex = 1;
-        }
+        onChosen: guid => root.openChat(guid)
     }
 
     ConversationPage {
@@ -48,6 +94,18 @@ Kirigami.ApplicationWindow {
             else if (Backend.phase === "syncing" || Backend.phase === "online")
                 signIn.close();
         }
+        function onRaise(token) {
+            root.bringUp(token);
+        }
+        function onToggle(token) {
+            if (root.active)
+                root.close();
+            else
+                root.bringUp(token);
+        }
+        function onQuit() {
+            root.quit();
+        }
         function onOpenFile(path, reveal) {
             const target = reveal ? path.substring(0, path.lastIndexOf("/")) : path;
             Qt.openUrlExternally("file://" + target);
@@ -55,8 +113,12 @@ Kirigami.ApplicationWindow {
     }
 
     Shortcut {
+        sequences: [StandardKey.Close]
+        onActivated: root.close()
+    }
+    Shortcut {
         sequences: [StandardKey.Quit]
-        onActivated: Qt.quit()
+        onActivated: root.quit()
     }
     Shortcut {
         sequences: [StandardKey.Find, "Ctrl+K"]

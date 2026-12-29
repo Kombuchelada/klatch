@@ -1,0 +1,10 @@
+[Global]
+IconName=io.github.kbubbles
+DesktopEntry=io.github.kbubbles
+Name=KBubbles
+Comment=iMessages through BlueBubbles
+
+[Event/message]
+Name=New message
+Comment=Someone wrote to you, or a message of yours wasn't sent
+Action=Popup

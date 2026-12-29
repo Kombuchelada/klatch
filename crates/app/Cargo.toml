@@ -12,7 +12,10 @@ cxx = "1.0.206"
 cxx-qt = "=0.10.0"
 cxx-qt-lib = { version = "=0.10.0", features = ["qt_gui", "qt_qml", "qt_quickcontrols"] }
 cxx-qt-lib-extras = "=0.10.0"
+tokio = { version = "1.55.1", features = ["rt", "net", "sync", "time"] }
+zbus = { version = "6.9.0", default-features = false, features = ["tokio", "service"] }
 kbubbles-core = { version = "0.1.0", path = "../core" }
+ksni = { version = "0.4.0", default-features = false, features = ["tokio"] }
 
 [build-dependencies]
 cxx-qt-build = "=0.10.0"

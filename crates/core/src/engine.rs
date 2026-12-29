@@ -4,14 +4,18 @@
 //! stall the UI. Network requests run as separate tasks that report back with messages, so a
 //! slow server can't stall the actor either.
 //!
-//! This client only reads. It never sends messages and never marks anything read on the server.
+//! The only thing this client ever changes on the server is sending what the user wrote. It never
+//! marks anything read there, and it never sends anything twice without being told to.
 
 use std::{
-    collections::{HashMap, HashSet, hash_map::DefaultHasher},
+    collections::{BTreeSet, HashMap, HashSet, hash_map::DefaultHasher},
     fs,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -25,12 +29,12 @@ use tokio::{
 };
 
 use crate::{
-    api::{Api, ApiAttachment, ApiChat, ApiContact, ApiError, ApiMessage},
+    api::{Api, ApiAttachment, ApiChat, ApiContact, ApiError, ApiMessage, SendError, file_name},
     attachments::{self, Files},
     config::{self, Config, Paths},
-    rows::{self, ChatRow, Contacts, Lookups, MessageRow},
+    rows::{self, ChatRow, Contacts, Lookups, MessageRow, Notification},
     socket::Socket,
-    store::{Contact, Store, address_key},
+    store::{Category, Contact, Outgoing, Sending, Store, StoredChat, StoredMessage, address_key},
 };
 
 const PAGE: usize = 50;
@@ -38,6 +42,8 @@ const FIRST_SYNC: usize = 1000;
 const CATCH_UP_PAGE: usize = 500;
 /// Catch-ups start a little early because iMessage can deliver messages late.
 const OVERLAP_MS: i64 = 60 * 60 * 1000;
+/// After being offline, only messages at most this old are worth a notification.
+const NEWS_MS: i64 = 10 * 60 * 1000;
 const FULL_REFRESH_MS: i64 = 12 * 60 * 60 * 1000;
 
 #[derive(Debug)]
@@ -53,7 +59,26 @@ pub enum Command {
     Retry,
     OpenChat(String),
     LoadOlder,
-    Filter(String),
+    Search(String),
+    View(View),
+    /// Each file becomes a message of its own, before the text.
+    Send {
+        chat: String,
+        text: String,
+        files: Vec<PathBuf>,
+    },
+    /// Try a message again that wasn't sent or delivered.
+    Resend(String),
+    /// Forget a message that wasn't sent.
+    Discard(String),
+    Draft {
+        chat: String,
+        text: String,
+    },
+    Mute {
+        chat: String,
+        muted: bool,
+    },
     /// Download an attachment, and open it afterwards if asked.
     Fetch {
         guid: String,
@@ -61,6 +86,40 @@ pub enum Command {
     },
     /// Whether the user can currently see the window.
     Active(bool),
+}
+
+/// Which chats to list.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum View {
+    /// Everyone but strangers and spam.
+    #[default]
+    Messages,
+    Unread,
+    Unknown,
+    Spam,
+    Drafts,
+}
+
+impl View {
+    fn shows(self, c: &StoredChat) -> bool {
+        match self {
+            Self::Messages => c.category == Category::Known,
+            Self::Unread => c.unread > 0 && c.category != Category::Spam,
+            Self::Unknown => c.category == Category::Unknown,
+            Self::Spam => c.category == Category::Spam,
+            Self::Drafts => !c.draft.trim().is_empty(),
+        }
+    }
+}
+
+/// How many chats want attention: unread ones, or for drafts all of them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub messages: usize,
+    pub unread: usize,
+    pub unknown: usize,
+    pub spam: usize,
+    pub drafts: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +143,8 @@ pub struct Status {
 pub struct Conversation {
     pub guid: String,
     pub title: String,
+    /// What was typed but not sent, as of opening the chat.
+    pub draft: String,
     /// Newest first.
     pub rows: Vec<MessageRow>,
     pub loading: bool,
@@ -94,6 +155,10 @@ pub struct Conversation {
 pub enum UiEvent {
     Status(Status),
     Chats(Vec<ChatRow>),
+    Counts(Counts),
+    Notify(Notification),
+    /// Take back the notification for a chat: it has been read.
+    Dismiss(String),
     Conversation(Conversation),
     /// Show a downloaded file: open it, or for unknown types just its folder.
     OpenFile {
@@ -114,7 +179,12 @@ enum Msg {
     },
     /// A single message fetched because its event arrived incomplete.
     Message(Box<ApiMessage>),
-    NewChats(Vec<ApiChat>),
+    NewChats(Vec<ApiChat>, Option<BTreeSet<String>>),
+    Sent {
+        temp_guid: String,
+        chat: String,
+        result: Result<Box<ApiMessage>, SendError>,
+    },
     File {
         guid: String,
         open: bool,
@@ -134,7 +204,16 @@ enum Sync {
     Contacts(HashMap<String, Contact>),
     Chats(Vec<ApiChat>),
     Messages(Vec<ApiMessage>),
-    Done { full: bool },
+    Spam(BTreeSet<String>),
+    /// Everything unread on the Mac in `[from, until)`.
+    Unread {
+        messages: Vec<ApiMessage>,
+        from: i64,
+        until: i64,
+    },
+    Done {
+        full: bool,
+    },
     Failed(String),
 }
 
@@ -206,8 +285,20 @@ struct Engine {
     /// Credentials to save once the server has accepted them.
     remember: bool,
 
-    filter: String,
+    search: String,
+    view: View,
+    /// A chat opened from the current view. It stays listed even if reading or answering it means
+    /// it no longer belongs there.
+    kept: Option<String>,
     active: bool,
+    /// Chats with a message being sent. One at a time each, to keep them in order.
+    sending: HashSet<String>,
+    /// Messages that were already considered for a notification.
+    announced: HashSet<String>,
+    /// New messages whose chat isn't known yet, as chat and message.
+    unplaced: Vec<(String, String)>,
+    /// Chats with a notification showing.
+    notified: BTreeSet<String>,
     chat: Option<OpenChat>,
     downloads: Arc<Semaphore>,
     downloading: HashSet<String>,
@@ -254,8 +345,14 @@ impl Engine {
             sync: None,
             retry: Arc::default(),
             remember: false,
-            filter: String::new(),
+            search: String::new(),
+            view: View::default(),
+            kept: None,
             active: true,
+            sending: HashSet::new(),
+            announced: HashSet::new(),
+            unplaced: Vec::new(),
+            notified: BTreeSet::new(),
             chat: None,
             downloads: Arc::new(Semaphore::new(4)),
             downloading: HashSet::new(),
@@ -292,11 +389,25 @@ impl Engine {
                 older,
                 result,
             } => self.page(&chat, older, result)?,
-            Msg::Message(message) => self.received(&[*message])?,
-            Msg::NewChats(chats) => {
-                self.store.upsert_chats(&chats, 0)?;
-                self.show_chats()?;
+            Msg::Message(message) => {
+                self.received(std::slice::from_ref(&message))?;
+                self.announce(&[*message])?;
             }
+            Msg::NewChats(chats, spam) => {
+                self.store.upsert_chats(&chats, 0)?;
+                if let Some(spam) = spam {
+                    self.store.set_spam(&spam)?;
+                }
+                self.show_chats()?;
+                for (chat, message) in std::mem::take(&mut self.unplaced) {
+                    self.notify(&chat, &message)?;
+                }
+            }
+            Msg::Sent {
+                temp_guid,
+                chat,
+                result,
+            } => self.sent(&temp_guid, &chat, result)?,
             Msg::File { guid, open, result } => {
                 self.downloading.remove(&guid);
                 self.files.finished(&guid, result);
@@ -343,6 +454,8 @@ impl Engine {
                     loading: false,
                     exhausted: false,
                 });
+                let from_here = self.find_chat(&guid)?.is_some_and(|c| self.view.shows(&c));
+                self.kept = from_here.then(|| guid.clone());
                 self.store.mark_read(&guid)?;
                 self.fetch_page(None);
                 self.show_conversation()?;
@@ -364,8 +477,62 @@ impl Engine {
                 }
                 self.show_conversation()?;
             }
-            Command::Filter(filter) => {
-                self.filter = filter.trim().to_lowercase();
+            Command::Search(text) => {
+                self.search = text.trim().to_lowercase();
+                self.show_chats()?;
+            }
+            Command::View(view) => {
+                self.view = view;
+                self.kept = None;
+                self.show_chats()?;
+            }
+            Command::Send { chat, text, files } => {
+                for file in files {
+                    self.queue(&chat, String::new(), file.to_string_lossy().into_owned())?;
+                }
+                let text = text.trim();
+                if !text.is_empty() {
+                    self.queue(&chat, text.to_owned(), String::new())?;
+                }
+                self.store.set_draft(&chat, "")?;
+                self.send_next(&chat)?;
+                self.show_conversation()?;
+                self.show_chats()?;
+            }
+            Command::Resend(guid) => {
+                let Some(chat) = self.chat.as_ref().map(|c| c.guid.clone()) else {
+                    return Ok(());
+                };
+                let stuck = self
+                    .store
+                    .outbox(&chat)?
+                    .into_iter()
+                    .find(|o| o.temp_guid == guid && o.state != Sending::Pending);
+                if let Some(o) = stuck {
+                    self.store.remove_outgoing(&guid)?;
+                    self.queue(&chat, o.text, o.file)?;
+                } else if let Some(m) = self.store.message(&guid)?
+                    && m.from_me
+                    && m.error != 0
+                    && !m.text.trim().is_empty()
+                {
+                    self.queue(&chat, m.text.trim().to_owned(), String::new())?;
+                }
+                self.send_next(&chat)?;
+                self.show_conversation()?;
+                self.show_chats()?;
+            }
+            Command::Discard(guid) => {
+                self.store.discard_outgoing(&guid)?;
+                self.show_conversation()?;
+                self.show_chats()?;
+            }
+            Command::Draft { chat, text } => {
+                self.store.set_draft(&chat, &text)?;
+                self.show_chats()?;
+            }
+            Command::Mute { chat, muted } => {
+                self.store.set_muted(&chat, muted)?;
                 self.show_chats()?;
             }
             Command::Fetch { guid, open } => self.fetch_file(guid, open),
@@ -480,15 +647,42 @@ impl Engine {
                     .upsert_chats(&chats, if first_time { now_ms() } else { 0 })?;
                 for chat in &chats {
                     if let Some(last) = &chat.last_message {
-                        self.store
-                            .upsert_messages(std::slice::from_ref(last), Some(&chat.guid))?;
+                        self.keep(std::slice::from_ref(last), Some(&chat.guid))?;
                     }
                 }
                 self.show_chats()?;
             }
             Sync::Messages(messages) => {
                 self.received(&messages)?;
+                if self.store.meta("cursor")?.is_some() {
+                    let news = now_ms() - NEWS_MS;
+                    let recent: Vec<ApiMessage> = messages
+                        .iter()
+                        .filter(|m| m.date_created.is_some_and(|d| d > news))
+                        .cloned()
+                        .collect();
+                    self.announce(&recent)?;
+                }
                 self.advance_cursor(&messages)?;
+            }
+            Sync::Spam(chats) => {
+                self.store.set_spam(&chats)?;
+                self.show_chats()?;
+            }
+            Sync::Unread {
+                messages,
+                from,
+                until,
+            } => {
+                let adopt = self.store.meta("adopted_unread")?.is_none();
+                self.store.sync_unread(&messages, from, until, adopt)?;
+                self.store.set_meta("adopted_unread", "1")?;
+                if self.active
+                    && let Some(chat) = &self.chat
+                {
+                    self.store.mark_read(&chat.guid)?;
+                }
+                self.show_chats()?;
             }
             Sync::Done { full } => {
                 if full {
@@ -530,6 +724,9 @@ impl Engine {
                     || self.store.message(&message.guid)?.is_some();
                 if placed {
                     self.received(std::slice::from_ref(&message))?;
+                    if name == "new-message" {
+                        self.announce(std::slice::from_ref(&message))?;
+                    }
                     // While a catch-up runs there may still be a gap before this message.
                     if self.phase == Phase::Online {
                         self.advance_cursor(&[message])?;
@@ -575,12 +772,13 @@ impl Engine {
     }
 
     fn received(&mut self, messages: &[ApiMessage]) -> Result<()> {
-        let touched = self.store.upsert_messages(messages, None)?;
-        let mut unknown = false;
+        let touched = self.keep(messages, None)?;
+        // Strangers and spam can turn into known senders, for one by answering them.
+        let mut unsettled = false;
         for guid in &touched {
-            unknown |= !self.store.has_chat(guid)?;
+            unsettled |= !self.store.is_known(guid)?;
         }
-        if unknown {
+        if unsettled {
             self.refresh_chats();
         }
         if let Some(chat) = self.chat.as_ref().filter(|c| touched.contains(&c.guid)) {
@@ -592,12 +790,184 @@ impl Engine {
         self.show_chats()
     }
 
+    /// Stores messages, and settles the ones in the outbox that turn out to have been sent.
+    fn keep(&mut self, messages: &[ApiMessage], chat: Option<&str>) -> Result<BTreeSet<String>> {
+        for m in messages.iter().filter(|m| m.is_from_me) {
+            if let Some(temp_guid) = &m.temp_guid {
+                self.store.remove_outgoing(temp_guid)?;
+            } else if let Some(chat) = m.chat().or(chat)
+                && self.store.message(&m.guid)?.is_none()
+                && let Some(o) = self
+                    .store
+                    .outbox(chat)?
+                    .iter()
+                    .find(|o| matches!(o.state, Sending::Unconfirmed(_)) && is_same(o, m))
+            {
+                self.store.remove_outgoing(&o.temp_guid)?;
+            }
+        }
+        Ok(self.store.upsert_messages(messages, chat)?)
+    }
+
+    fn queue(&self, chat: &str, text: String, file: String) -> Result<()> {
+        let state = if self.connected_api().is_some() {
+            Sending::Pending
+        } else {
+            Sending::Failed("There is no connection to the server.".into())
+        };
+        Ok(self.store.put_outgoing(&Outgoing {
+            temp_guid: temp_guid(),
+            chat: chat.to_owned(),
+            date: now_ms(),
+            text,
+            file,
+            state,
+        })?)
+    }
+
+    fn connected_api(&self) -> Option<Api> {
+        self.api
+            .clone()
+            .filter(|_| matches!(self.phase, Phase::Syncing | Phase::Online))
+    }
+
+    fn send_next(&mut self, chat: &str) -> Result<()> {
+        if self.sending.contains(chat) {
+            return Ok(());
+        }
+        let waiting = |o: &Outgoing| o.state == Sending::Pending;
+        let Some(mut o) = self.store.outbox(chat)?.into_iter().find(waiting) else {
+            return Ok(());
+        };
+        // From here on it can turn up on the Mac, which is how a lost answer gets settled.
+        o.date = now_ms();
+        self.store.put_outgoing(&o)?;
+        self.sending.insert(chat.to_owned());
+        let (api, tx) = (self.connected_api(), self.tx.clone());
+        tokio::spawn(async move {
+            let result = match api {
+                None => Err(SendError::NotSent(
+                    "There is no connection to the server.".into(),
+                )),
+                Some(api) if o.file.is_empty() => {
+                    api.send_text(&o.chat, &o.temp_guid, &o.text).await
+                }
+                Some(api) => {
+                    api.send_file(&o.chat, &o.temp_guid, Path::new(&o.file))
+                        .await
+                }
+            };
+            _ = tx.send(Msg::Sent {
+                temp_guid: o.temp_guid,
+                chat: o.chat,
+                result,
+            });
+        });
+        Ok(())
+    }
+
+    fn sent(
+        &mut self,
+        temp_guid: &str,
+        chat: &str,
+        result: Result<Box<ApiMessage>, SendError>,
+    ) -> Result<()> {
+        self.sending.remove(chat);
+        // The live connection may have confirmed it already.
+        let waiting = self
+            .store
+            .outbox(chat)?
+            .into_iter()
+            .find(|o| o.temp_guid == temp_guid);
+        let mut problem = false;
+        match result {
+            Ok(m) => {
+                self.store.remove_outgoing(temp_guid)?;
+                self.store.upsert_messages(&[*m], Some(chat))?;
+            }
+            Err(SendError::Rejected(m)) => {
+                problem = true;
+                self.store.remove_outgoing(temp_guid)?;
+                self.store.upsert_messages(&[*m], Some(chat))?;
+            }
+            Err(SendError::NotSent(why)) => {
+                if let Some(mut o) = waiting {
+                    problem = true;
+                    o.state = Sending::Failed(why);
+                    self.store.put_outgoing(&o)?;
+                }
+            }
+            Err(SendError::Unknown(why)) => {
+                if let Some(mut o) = waiting {
+                    if self.store.sent_since(chat, o.date, &o.text)? && !o.text.is_empty() {
+                        self.store.remove_outgoing(temp_guid)?;
+                    } else {
+                        problem = true;
+                        o.state = Sending::Unconfirmed(why);
+                        self.store.put_outgoing(&o)?;
+                    }
+                }
+            }
+        }
+        let watching = self.active && self.chat.as_ref().is_some_and(|c| c.guid == chat);
+        if problem
+            && !watching
+            && let Some(info) = self.find_chat(chat)?
+        {
+            (self.ui)(UiEvent::Notify(rows::not_sent_notification(
+                &info,
+                &self.contacts,
+            )));
+        }
+        self.send_next(chat)?;
+        self.show_conversation()?;
+        self.show_chats()
+    }
+
+    fn find_chat(&self, guid: &str) -> Result<Option<StoredChat>> {
+        Ok(self.store.chats()?.into_iter().find(|c| c.guid == guid))
+    }
+
+    /// Considers each new message for a notification, once. Call after storing them.
+    fn announce(&mut self, messages: &[ApiMessage]) -> Result<()> {
+        for m in messages {
+            if m.is_from_me || !self.announced.insert(m.guid.clone()) {
+                continue;
+            }
+            let Some(chat) = m.chat() else { continue };
+            if self.store.has_chat(chat)? {
+                self.notify(chat, &m.guid)?;
+            } else {
+                self.unplaced.push((chat.to_owned(), m.guid.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    fn notify(&mut self, chat: &str, message: &str) -> Result<()> {
+        let (Some(chat), Some(m)) = (self.find_chat(chat)?, self.store.message(message)?) else {
+            return Ok(());
+        };
+        // Being looked at right now counts as read, so that is covered.
+        let wanted = chat.unread > 0 && !chat.muted && chat.category == Category::Known;
+        let says_something = m.item_type == 0 && m.reaction.is_empty() && m.date_read.is_none();
+        if wanted && says_something {
+            self.notified.insert(chat.guid.clone());
+            (self.ui)(UiEvent::Notify(rows::notification(
+                &chat,
+                &m,
+                &self.contacts,
+            )));
+        }
+        Ok(())
+    }
+
     fn refresh_chats(&self) {
         let Some(api) = self.api.clone() else { return };
         let tx = self.tx.clone();
         tokio::spawn(async move {
-            if let Ok(chats) = api.chats(0, PAGE).await {
-                _ = tx.send(Msg::NewChats(chats));
+            if let (Ok(chats), spam) = tokio::join!(api.chats(0, PAGE), api.spam_chats()) {
+                _ = tx.send(Msg::NewChats(chats, spam.ok()));
             }
         });
     }
@@ -628,7 +998,7 @@ impl Engine {
         result: Result<Vec<ApiMessage>, ApiError>,
     ) -> Result<()> {
         if let Ok(messages) = &result {
-            self.store.upsert_messages(messages, Some(guid))?;
+            self.keep(messages, Some(guid))?;
         }
         if let Some(chat) = self.chat.as_mut().filter(|c| c.guid == guid) {
             chat.loading = false;
@@ -679,21 +1049,44 @@ impl Engine {
         }
     }
 
-    fn show_chats(&self) -> Result<()> {
+    fn show_chats(&mut self) -> Result<()> {
         let chats = self.store.chats()?;
+        let unread = |category| {
+            chats
+                .iter()
+                .filter(|c| c.unread > 0 && c.category == category)
+                .count()
+        };
+        let shown = |view: View| chats.iter().filter(|c| view.shows(c)).count();
+        (self.ui)(UiEvent::Counts(Counts {
+            messages: unread(Category::Known),
+            unread: shown(View::Unread),
+            unknown: unread(Category::Unknown),
+            spam: unread(Category::Spam),
+            drafts: shown(View::Drafts),
+        }));
+        // Searching looks through every chat, whichever view is chosen.
+        let matches = |c: &StoredChat, row: &ChatRow| {
+            row.title.to_lowercase().contains(&self.search)
+                || c.participants
+                    .iter()
+                    .any(|p| p.to_lowercase().contains(&self.search))
+        };
         let rows = chats
             .iter()
-            .map(|c| (c, rows::chat_row(c, &self.contacts)))
-            .filter(|(c, row)| {
-                self.filter.is_empty()
-                    || row.title.to_lowercase().contains(&self.filter)
-                    || c.participants
-                        .iter()
-                        .any(|p| p.to_lowercase().contains(&self.filter))
+            .filter(|c| {
+                !self.search.is_empty() || self.view.shows(c) || self.kept.as_ref() == Some(&c.guid)
             })
+            .map(|c| (c, rows::chat_row(c, &self.contacts)))
+            .filter(|(c, row)| self.search.is_empty() || matches(c, row))
             .map(|(_, row)| row)
             .collect();
         (self.ui)(UiEvent::Chats(rows));
+        for c in chats.iter().filter(|c| c.unread == 0) {
+            if self.notified.remove(&c.guid) {
+                (self.ui)(UiEvent::Dismiss(c.guid.clone()));
+            }
+        }
         Ok(())
     }
 
@@ -701,7 +1094,11 @@ impl Engine {
         let Some(chat) = &self.chat else {
             return Ok(());
         };
-        let messages = self.store.messages(&chat.guid, chat.limit)?;
+        let mut messages = self.store.messages(&chat.guid, chat.limit)?;
+        let has_older = messages.len() >= chat.limit || !chat.exhausted;
+        let outbox = self.store.outbox(&chat.guid)?;
+        messages.extend(outbox.iter().rev().map(unsent_message));
+        messages.sort_by_key(|m| (std::cmp::Reverse(m.date), m.sending.is_none()));
         self.attachments = messages
             .iter()
             .flat_map(|m| &m.attachments)
@@ -720,17 +1117,66 @@ impl Engine {
                 is_group: info.is_group,
                 handle: &|rowid| self.store.handle_address(rowid).ok().flatten(),
                 message: &|guid| self.store.message(guid).ok().flatten(),
-                attachment: &|a| self.files.view(a),
+                attachment: &|a| match outbox.iter().find(|o| o.temp_guid == a.guid) {
+                    Some(o) => attachments::local_view(&a.guid, Path::new(&o.file)),
+                    None => self.files.view(a),
+                },
             },
         );
         (self.ui)(UiEvent::Conversation(Conversation {
             guid: chat.guid.clone(),
             title: rows::chat_title(&info, &self.contacts),
+            draft: info.draft,
             rows,
             loading: chat.loading,
-            has_older: messages.len() >= chat.limit || !chat.exhausted,
+            has_older,
         }));
         Ok(())
+    }
+}
+
+/// Ids only have to differ from each other; the server hands them back on the sent message.
+fn temp_guid() -> String {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    format!("temp-{nanos:x}-{count}")
+}
+
+/// Whether a message that turned up on the Mac is the one we never got an answer about.
+fn is_same(o: &Outgoing, m: &ApiMessage) -> bool {
+    m.date_created.is_some_and(|d| d >= o.date)
+        && if o.file.is_empty() {
+            m.text.as_deref().unwrap_or("").trim() == o.text
+        } else {
+            let name = file_name(Path::new(&o.file));
+            m.attachments
+                .iter()
+                .flatten()
+                .any(|a| a.transfer_name.as_ref() == Some(&name))
+        }
+}
+
+/// Something from the outbox, dressed up as a message so it shows in the conversation.
+fn unsent_message(o: &Outgoing) -> StoredMessage {
+    let file = ApiAttachment {
+        guid: o.temp_guid.clone(),
+        ..Default::default()
+    };
+    StoredMessage {
+        guid: o.temp_guid.clone(),
+        date: o.date,
+        from_me: true,
+        text: o.text.clone(),
+        attachments: if o.file.is_empty() {
+            vec![]
+        } else {
+            vec![file]
+        },
+        sending: Some(o.state.clone()),
+        ..Default::default()
     }
 }
 
@@ -822,19 +1268,39 @@ async fn catch_up(
             break;
         }
     }
-    let Some(cursor) = cursor else {
-        send(Sync::Messages(api.latest(None, None, FIRST_SYNC).await?));
-        return Ok(());
-    };
-    for page in 0.. {
-        let messages = api
-            .since(cursor - OVERLAP_MS, page * CATCH_UP_PAGE, CATCH_UP_PAGE)
-            .await?;
-        let last = messages.len() < CATCH_UP_PAGE;
-        send(Sync::Messages(messages));
-        if last {
-            break;
+    if let Some(cursor) = cursor {
+        for page in 0.. {
+            let messages = api
+                .since(cursor - OVERLAP_MS, page * CATCH_UP_PAGE, CATCH_UP_PAGE)
+                .await?;
+            let last = messages.len() < CATCH_UP_PAGE;
+            send(Sync::Messages(messages));
+            if last {
+                break;
+            }
         }
+    } else {
+        send(Sync::Messages(api.latest(None, None, FIRST_SYNC).await?));
+    }
+    // Messages is usable without these two, and other server versions may not support them.
+    // The last minute is left alone: messages can arrive while the question is on its way.
+    let until = now_ms() - 60_000;
+    let (spam, unread) = tokio::join!(api.spam_chats(), api.unread());
+    match spam {
+        Ok(chats) => send(Sync::Spam(chats)),
+        Err(e) => eprintln!("Couldn't tell which chats are spam: {e}"),
+    }
+    match unread {
+        Ok(messages) => {
+            let complete = messages.len() < Api::MATCHES;
+            let oldest = messages.last().and_then(|m| m.date_created);
+            send(Sync::Unread {
+                from: if complete { 0 } else { oldest.unwrap_or(until) },
+                until,
+                messages,
+            });
+        }
+        Err(e) => eprintln!("Couldn't tell what is unread on the Mac: {e}"),
     }
     Ok(())
 }

@@ -3,6 +3,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use kbubbles_fake_server::Server;
 use serde_json::json;
 
@@ -64,7 +65,11 @@ fn png(w: u32, h: u32) -> Vec<u8> {
 
 #[tokio::main]
 async fn main() {
-    let s = Server::start("127.0.0.1:4321").await;
+    let s = Server::start(&format!(
+        "127.0.0.1:{}",
+        std::env::args().nth(1).as_deref().unwrap_or("4321")
+    ))
+    .await;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("after 1970")
@@ -77,6 +82,7 @@ async fn main() {
     ] {
         s.add_contact(name, phone);
     }
+    s.add_photo("Ben Okafor", &STANDARD.encode(png(300, 200)));
     let (a, g) = ("any;-;+12125550101", "any;+;chat100");
     s.add_chat(a, "", &[ana]);
     s.add_chat(g, "Lake weekend", &[ana, ben, cleo]);
@@ -231,6 +237,41 @@ async fn main() {
         json!({}),
     );
 
+    let ben_chat = "any;-;+12125550102";
+    s.add_chat(ben_chat, "", &[ben]);
+    let unread = say(
+        ben_chat,
+        Some(ben),
+        now - 3 * 60 * MIN,
+        "Did you see the forecast?",
+        json!({}),
+    );
+    s.set_unread(&unread, true);
+    let names = [
+        "Dana Whitfield",
+        "Élodie Marchand",
+        "Farid Haddad",
+        "Grace Lindqvist",
+        "Hiro Tanaka",
+        "Ines Castellanos",
+        "Jonas",
+        "Keiko Mori",
+    ];
+    for (i, name) in names.into_iter().enumerate() {
+        let i = i as i64;
+        let phone = format!("+1212555{:04}", 200 + i);
+        let guid = format!("any;-;{phone}");
+        s.add_contact(name, &phone);
+        s.add_chat(&guid, "", &[&phone]);
+        say(
+            &guid,
+            Some(&phone),
+            now - (1 + i) * DAY,
+            "Sounds good, see you then",
+            json!({}),
+        );
+    }
+
     for i in 0..40 {
         let phone = format!("+1646555{:04}", 100 + i);
         let guid = format!("any;-;{phone}");
@@ -242,10 +283,16 @@ async fn main() {
             "Your appointment is confirmed.",
             json!({}),
         );
+        s.set_filtered(&guid, if i % 5 == 0 { 2 } else { 1 });
     }
 
+    // Seconds between new messages.
+    let pause = std::env::args()
+        .nth(2)
+        .and_then(|a| a.parse().ok())
+        .unwrap_or(8);
     for i in 0..i32::MAX {
-        tokio::time::sleep(Duration::from_secs(8)).await;
+        tokio::time::sleep(Duration::from_secs(pause)).await;
         let at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("after 1970")

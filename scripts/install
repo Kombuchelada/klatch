@@ -4,7 +4,11 @@ set -eu
 cd "$(dirname "$0")/.."
 cargo build --release -p kbubbles
 install -Dm755 target/release/kbubbles ~/.local/bin/kbubbles
-install -Dm644 data/io.github.kbubbles.svg ~/.local/share/icons/hicolor/scalable/apps/io.github.kbubbles.svg
+for icon in io.github.kbubbles io.github.kbubbles-unread; do
+    install -Dm644 "data/$icon.svg" ~/.local/share/icons/hicolor/scalable/apps/"$icon.svg"
+done
+# Without this file the desktop shows no notifications.
+install -Dm644 data/kbubbles.notifyrc ~/.local/share/knotifications6/kbubbles.notifyrc
 # The full path, because a desktop session doesn't always have ~/.local/bin on its PATH.
 sed "s|^Exec=.*|Exec=$HOME/.local/bin/kbubbles|" data/io.github.kbubbles.desktop > target/io.github.kbubbles.desktop
 install -Dm644 target/io.github.kbubbles.desktop ~/.local/share/applications/io.github.kbubbles.desktop

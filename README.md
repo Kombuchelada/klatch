@@ -4,15 +4,24 @@ A placeholder name for a native Plasma client for your own [BlueBubbles](https:/
 server. The interface is Kirigami/QML; everything behind it is Rust. It is not affiliated with
 the BlueBubbles project.
 
-**This is a read-only prototype.** It shows chats, history, pictures and live messages. It can't
-send, and it never tells the server that something was read: unread counts are local.
+**This is a prototype.** It shows chats, history, pictures and live messages, sends text and
+files, and notifies about new messages. Closing the window leaves it in the tray.
+
+What it leaves out, and why:
+
+- Reactions, replies, edits, unsending and typing need the server's Private API, which isn't used.
+- Starting a conversation with someone new isn't built yet.
+- Recently deleted messages, and drafts from Apple devices, aren't in the server's API. The drafts
+  listed here are the ones written here.
+- Reading something here doesn't mark it read on Apple devices. The other way round works.
 
 ![A conversation](docs/light.png)
 
 ## Running
 
     sudo apt install qt6-declarative-dev libkirigami-dev \
-        qml6-module-org-kde-kirigamiaddons-components qml6-module-org-kde-kirigamiaddons-delegates
+        qml6-module-org-kde-kirigamiaddons-components qml6-module-org-kde-kirigamiaddons-delegates \
+        qml6-module-org-kde-notifications qml6-module-org-kde-kwindowsystem qml6-module-qtquick-dialogs
     scripts/demo      # invented conversations, nothing real touched
     scripts/install   # builds a release into ~/.local
 
@@ -30,6 +39,10 @@ Rules worth keeping:
 - Nothing slow on the UI thread. The engine owns the database on its own thread and the UI only
   receives finished rows.
 - A wrong password is never retried automatically: the server blocks repeated attempts.
-- Message text is untrusted. Only `rows::linked` produces HTML, and only for links.
+- Nothing is ever sent twice without the user asking. The server can fail to answer about a message
+  that did go out, so such a message is marked "may not have been sent" and left alone.
+- Strangers and spam never cause notifications.
+- Message text is untrusted, in notifications too. Only `rows::linked` and `rows::notification`
+  produce HTML, and only `linked` adds markup: links.
 
 `cargo test` runs everything; it needs no server.

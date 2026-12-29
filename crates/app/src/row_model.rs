@@ -152,6 +152,7 @@ impl Row {
                 4 => s(&c.avatar),
                 5 => b(&c.is_group),
                 6 => QVariant::from(&(c.unread as i32)),
+                22 => b(&c.muted),
                 _ => QVariant::default(),
             },
             Self::Message(m) => match role {
@@ -173,13 +174,17 @@ impl Row {
                 19 => s(&m.reaction_names),
                 20 => s(&m.reply_to),
                 21 => s(&m.attachments),
+                23 => s(&m.error),
+                24 => b(&m.pending),
+                25 => b(&m.can_retry),
+                26 => b(&m.can_discard),
                 _ => QVariant::default(),
             },
         }
     }
 }
 
-const ROLES: [&str; 22] = [
+const ROLES: [&str; 27] = [
     "guid",
     "title",
     "preview",
@@ -202,6 +207,11 @@ const ROLES: [&str; 22] = [
     "reactionNames",
     "replyTo",
     "attachments",
+    "muted",
+    "error",
+    "pending",
+    "canRetry",
+    "canDiscard",
 ];
 /// Qt::UserRole + 1
 const FIRST_ROLE: i32 = 257;

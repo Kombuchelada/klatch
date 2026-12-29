@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::{
-    api::{Api, ApiAttachment, ApiError},
+    api::{Api, ApiAttachment, ApiError, file_name},
     rows::{AttachmentView, attachment_view},
 };
 
@@ -108,6 +108,22 @@ pub async fn download(api: Api, dir: PathBuf, a: ApiAttachment) -> Result<PathBu
         _ = fs::remove_file(&partial);
     }
     result
+}
+
+/// A file on this computer that is being sent.
+pub fn local_view(guid: &str, path: &Path) -> AttachmentView {
+    let (width, height) = display_size(path);
+    let bytes = fs::metadata(path).map_or(0, |m| m.len());
+    let mut view = attachment_view(&ApiAttachment {
+        guid: guid.into(),
+        mime_type: (width > 0).then(|| "image/".into()),
+        transfer_name: Some(file_name(path)),
+        total_bytes: bytes as i64,
+        ..Default::default()
+    });
+    (view.width, view.height) = (width, height);
+    view.path = path.to_string_lossy().into_owned();
+    view
 }
 
 impl Files {

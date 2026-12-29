@@ -12,5 +12,5 @@ trap 'kill $server; rm -rf "$home"' EXIT INT TERM
 mkdir -p "$home/config/kbubbles"
 echo 'server = "http://127.0.0.1:4321"' > "$home/config/kbubbles/config.toml"
 printf '%s' 'p@ss word+100%' > "$home/password"
-KBUBBLES_PASSWORD_FILE="$home/password" XDG_CONFIG_HOME="$home/config" \
+KBUBBLES_DEMO=1 KBUBBLES_PASSWORD_FILE="$home/password" XDG_CONFIG_HOME="$home/config" \
     XDG_DATA_HOME="$home/data" XDG_CACHE_HOME="$home/cache" target/debug/kbubbles

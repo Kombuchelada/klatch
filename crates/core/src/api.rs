@@ -1,8 +1,11 @@
-//! The read-only slice of the BlueBubbles 1.x HTTP API this client uses.
+//! The slice of the BlueBubbles 1.x HTTP API this client uses.
 
-use std::{fmt, path::Path, time::Duration};
+use std::{collections::BTreeSet, fmt, path::Path, time::Duration};
 
-use reqwest::StatusCode;
+use reqwest::{
+    StatusCode,
+    multipart::{Form, Part},
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
@@ -60,6 +63,8 @@ pub struct ApiChat {
     pub chat_identifier: Option<String>,
     pub display_name: Option<String>,
     pub is_archived: bool,
+    /// Not a known sender. The server doesn't say here whether it is spam.
+    pub is_filtered: bool,
     pub participants: Vec<ApiHandle>,
     pub last_message: Option<ApiMessage>,
 }
@@ -104,6 +109,26 @@ pub struct ApiMessage {
     pub associated_message_type: Option<String>,
     pub thread_originator_guid: Option<String>,
     pub chats: Option<Vec<ApiChat>>,
+    /// Our own id for a message sent from here, on the event that confirms it.
+    pub temp_guid: Option<String>,
+}
+
+impl ApiMessage {
+    /// The chat it belongs to, if the server said.
+    pub fn chat(&self) -> Option<&str> {
+        self.chats.as_ref()?.first().map(|c| c.guid.as_str())
+    }
+}
+
+/// Why a message wasn't confirmed as sent.
+#[derive(Debug)]
+pub enum SendError {
+    /// It never got as far as Messages.
+    NotSent(String),
+    /// Messages has it, and says it failed.
+    Rejected(Box<ApiMessage>),
+    /// It may have been sent anyway.
+    Unknown(String),
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -131,9 +156,15 @@ struct Envelope<T> {
 #[derive(Clone)]
 pub struct Api {
     http: reqwest::Client,
+    /// Without a limit on silence: the server only answers once Messages has sent the message.
+    sender: reqwest::Client,
     base: String,
     password: String,
 }
+
+/// A little longer than the server itself waits for Messages, so that it gets to answer.
+const TEXT_TIMEOUT: Duration = Duration::from_secs(150);
+const FILE_TIMEOUT: Duration = Duration::from_secs(25 * 60);
 
 const MESSAGE_WITH: [&str; 4] = ["chats", "attachment", "attachment.metadata", "handle"];
 
@@ -143,6 +174,10 @@ impl Api {
             http: reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(10))
                 .read_timeout(Duration::from_secs(45))
+                .build()?,
+            sender: reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(10))
+                .tcp_keepalive(Duration::from_secs(30))
                 .build()?,
             base: base.trim_end_matches('/').to_owned(),
             password: password.to_owned(),
@@ -231,6 +266,112 @@ impl Api {
         self.query("message/query", &body).await
     }
 
+    /// Chats that Messages files under spam. Only messages can be searched for this, so chats
+    /// without any aren't found.
+    pub async fn spam_chats(&self) -> Result<BTreeSet<String>> {
+        let messages = self.matching("chat.is_filtered = 2").await?;
+        Ok(messages
+            .iter()
+            .filter_map(|m| m.chat().map(str::to_owned))
+            .collect())
+    }
+
+    /// The newest messages the Mac considers unread, at most [`Self::MATCHES`].
+    pub async fn unread(&self) -> Result<Vec<ApiMessage>> {
+        self.matching("message.is_read = 0 AND message.is_from_me = 0 AND message.item_type = 0")
+            .await
+    }
+
+    pub const MATCHES: usize = 1000;
+
+    async fn matching(&self, condition: &str) -> Result<Vec<ApiMessage>> {
+        let body = json!({
+            "limit": Self::MATCHES, "sort": "DESC", "with": ["chats"],
+            "where": [{"statement": condition, "args": {}}],
+        });
+        self.query("message/query", &body).await
+    }
+
+    /// Sends through Messages on the Mac and waits until it says how that went. Never call this
+    /// again on its own after [`SendError::Unknown`]: that could deliver a message twice.
+    pub async fn send_text(
+        &self,
+        chat: &str,
+        temp_guid: &str,
+        text: &str,
+    ) -> std::result::Result<Box<ApiMessage>, SendError> {
+        let request = self.send_request("text", TEXT_TIMEOUT).json(&json!({
+            "chatGuid": chat, "tempGuid": temp_guid, "message": text, "method": "apple-script",
+        }));
+        Self::confirm(request).await
+    }
+
+    pub async fn send_file(
+        &self,
+        chat: &str,
+        temp_guid: &str,
+        path: &Path,
+    ) -> std::result::Result<Box<ApiMessage>, SendError> {
+        let unreadable =
+            |e: std::io::Error| SendError::NotSent(format!("The file can't be read: {e}"));
+        let name = file_name(path);
+        let part = Part::file(path)
+            .await
+            .map_err(unreadable)?
+            .file_name(name.clone());
+        let form = Form::new()
+            .text("chatGuid", chat.to_owned())
+            .text("tempGuid", temp_guid.to_owned())
+            .text("name", name)
+            .text("method", "apple-script")
+            .part("attachment", part);
+        Self::confirm(
+            self.send_request("attachment", FILE_TIMEOUT)
+                .multipart(form),
+        )
+        .await
+    }
+
+    fn send_request(&self, what: &str, timeout: Duration) -> reqwest::RequestBuilder {
+        self.sender
+            .post(format!("{}/api/v1/message/{what}", self.base))
+            .query(&[("password", self.password.as_str())])
+            .timeout(timeout)
+    }
+
+    async fn confirm(
+        request: reqwest::RequestBuilder,
+    ) -> std::result::Result<Box<ApiMessage>, SendError> {
+        let response = request.send().await.map_err(|e| {
+            let never_left = e.is_connect() || e.is_builder();
+            let why = ApiError::from(e).to_string();
+            if never_left {
+                SendError::NotSent(why)
+            } else {
+                SendError::Unknown(why)
+            }
+        })?;
+        let status = response.status();
+        let mut body: Value = response.json().await.unwrap_or_default();
+        let message = serde_json::from_value::<ApiMessage>(body["data"].take())
+            .ok()
+            .filter(|m| !m.guid.is_empty())
+            .map(Box::new);
+        let reason = || {
+            let e = &body["error"]["message"];
+            e.as_str().map_or_else(
+                || format!("The server answered with error {status}."),
+                str::to_owned,
+            )
+        };
+        match message {
+            Some(m) if status.is_success() => Ok(m),
+            Some(m) => Err(SendError::Rejected(m)),
+            None if status.is_client_error() => Err(SendError::NotSent(reason())),
+            None => Err(SendError::Unknown(reason())),
+        }
+    }
+
     pub async fn message(&self, guid: &str) -> Result<ApiMessage> {
         let with = MESSAGE_WITH.join(",");
         self.get(&format!("message/{}", encode(guid)), &[("with", &with)])
@@ -273,6 +414,12 @@ impl Api {
         }
         file.flush().await.map_err(io)
     }
+}
+
+/// The name a file is sent under.
+pub fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(|| "file".into(), |n| n.to_string_lossy().into_owned())
 }
 
 /// Percent-encodes one path segment.
