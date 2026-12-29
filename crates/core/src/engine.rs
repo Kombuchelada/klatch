@@ -31,6 +31,7 @@ use tokio::{
 use crate::{
     api::{Api, ApiAttachment, ApiChat, ApiContact, ApiError, ApiMessage, SendError, file_name},
     attachments::{self, Files},
+    codes,
     config::{self, Config, Paths},
     rows::{self, ChatRow, Contacts, Lookups, MessageRow, Notification},
     socket::Socket,
@@ -1127,7 +1128,13 @@ impl Engine {
             return Ok(());
         };
         // Being looked at right now counts as read, so that is covered.
-        let wanted = chat.unread > 0 && !chat.muted && chat.category == Category::Known;
+        // Codes come from strangers, and are being waited for.
+        let welcome = match chat.category {
+            Category::Known => true,
+            Category::Unknown => codes::find(&m.text).is_some(),
+            Category::Spam => false,
+        };
+        let wanted = chat.unread > 0 && !chat.muted && welcome;
         let says_something = m.item_type == 0 && m.reaction.is_empty() && m.date_read.is_none();
         if wanted && says_something {
             self.notified.insert(chat.guid.clone());

@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod attachments;
+pub mod codes;
 pub mod config;
 pub mod diff;
 pub mod engine;

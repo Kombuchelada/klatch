@@ -8,9 +8,15 @@ use std::pin::Pin;
 
 use cxx_qt::Threading;
 use cxx_qt_lib::{QString, QStringList, QUrl};
-use klatch_core::engine::{Command, Phase, UiEvent, View};
+use klatch_core::{
+    codes,
+    engine::{Command, Phase, UiEvent, View},
+};
 
-use crate::hub::{self, Desktop};
+use crate::{
+    clipboard,
+    hub::{self, Desktop},
+};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -78,8 +84,12 @@ pub mod qobject {
             title: QString,
             body: QString,
             avatar: QString,
+            code: QString,
             can_reply: bool,
         );
+        #[qsignal]
+        #[cxx_name = "codeNotCopied"]
+        fn code_not_copied(self: Pin<&mut Self>, chat: QString, token: QString);
         #[qsignal]
         fn dismiss(self: Pin<&mut Self>, chat: QString);
         #[qsignal]
@@ -129,6 +139,15 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "askInfo"]
         fn ask_info(&self, message: &QString);
+        /// The one-time code in a message, or nothing.
+        #[qinvokable]
+        #[cxx_name = "codeIn"]
+        fn code_in(&self, text: &QString) -> QString;
+        /// Copies a code while the window may be closed. `codeNotCopied` hands back the rest if
+        /// that isn't possible.
+        #[qinvokable]
+        #[cxx_name = "copyCode"]
+        fn copy_code(&self, code: &QString, chat: &QString, token: &QString);
         #[qinvokable]
         #[cxx_name = "findRecipients"]
         fn find_recipients(&self, text: &QString);
@@ -274,6 +293,7 @@ impl qobject::Backend {
                             n.title.as_str().into(),
                             n.body.as_str().into(),
                             n.avatar.as_str().into(),
+                            n.code.as_str().into(),
                             n.can_reply,
                         );
                     })
@@ -390,6 +410,19 @@ impl qobject::Backend {
 
     fn ask_info(&self, message: &QString) {
         send(Command::Info(message.to_string()));
+    }
+
+    fn code_in(&self, text: &QString) -> QString {
+        QString::from(codes::find(&text.to_string()).unwrap_or_default())
+    }
+
+    fn copy_code(&self, code: &QString, chat: &QString, token: &QString) {
+        let (chat, token, thread) = (chat.to_string(), token.to_string(), self.qt_thread());
+        clipboard::copy(code.to_string(), move || {
+            _ = thread.queue(move |this| {
+                this.code_not_copied(chat.as_str().into(), token.as_str().into());
+            });
+        });
     }
 
     fn find_recipients(&self, text: &QString) {
