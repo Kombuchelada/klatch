@@ -57,6 +57,8 @@ const NEWS_MS: i64 = 10 * 60 * 1000;
 const FULL_REFRESH_MS: i64 = 12 * 60 * 60 * 1000;
 /// Someone who stopped typing without saying so.
 const TYPING: Duration = Duration::from_secs(60);
+/// How many chats applets get to know about.
+const SHARED: usize = 100;
 /// Starts the id of a group that is created by the first message to it. The addresses follow.
 const NEW_GROUP: &str = "new;+;";
 
@@ -145,6 +147,19 @@ pub enum Command {
     },
     /// Whether the user can currently see the window.
     Active(bool),
+    /// Let applets and scripts list chats and answer, or stop that.
+    AllowApplets(bool),
+    /// From an applet, for a chat that is in [`UiEvent::Applets`]. Anything else is ignored.
+    Applet {
+        chat: String,
+        ask: Ask,
+    },
+}
+
+#[derive(Debug)]
+pub enum Ask {
+    Reply(String),
+    MarkRead,
 }
 
 /// Which chats to list.
@@ -228,6 +243,8 @@ pub enum UiEvent {
     Status(Status),
     /// Whether the server can do what needs the Private API.
     PrivateApi(PrivateApi),
+    /// The chats applets may know about, most recent first, or nothing while they aren't allowed.
+    Applets(Option<Vec<ChatRow>>),
     Chats(Vec<ChatRow>),
     Counts(Counts),
     /// Why searching may not find everything yet, or nothing once it does.
@@ -401,6 +418,9 @@ struct Engine {
     /// it no longer belongs there.
     kept: Option<String>,
     active: bool,
+    allow_applets: bool,
+    /// What applets were last told.
+    shared: Option<Vec<ChatRow>>,
     /// The message being sent in each chat. One at a time, to keep them in order.
     sending: HashMap<String, String>,
     /// Waiting for its files to be downloaded.
@@ -479,6 +499,8 @@ impl Engine {
             unread_only: false,
             kept: None,
             active: true,
+            allow_applets: false,
+            shared: None,
             sending: HashMap::new(),
             forward: None,
             announced: HashSet::new(),
@@ -580,9 +602,11 @@ impl Engine {
     fn command(&mut self, command: Command) -> Result<()> {
         match command {
             Command::Start => {
+                let config = Config::load(&self.paths);
+                self.server = config.server;
+                self.allow_applets = config.applets;
                 self.show_search_limit()?;
                 self.show_chats()?;
-                self.server = Config::load(&self.paths).server;
                 if self.server.is_empty() {
                     self.status(Phase::NeedsSignIn, "");
                     return Ok(());
@@ -751,6 +775,35 @@ impl Engine {
                 if let Some(attachment) = self.attachments.get(&guid).cloned() {
                     self.fetch_file(attachment, open);
                 }
+            }
+            Command::AllowApplets(on) => {
+                self.allow_applets = on;
+                self.show_chats()?;
+                let saved = Config {
+                    applets: on,
+                    ..Config::load(&self.paths)
+                }
+                .save(&self.paths);
+                if let Err(e) = saved {
+                    (self.ui)(UiEvent::Notice(format!("This wasn't saved: {e}")));
+                }
+            }
+            Command::Applet { chat, ask } => {
+                if !self.shared.iter().flatten().any(|c| c.guid == chat) {
+                    return Ok(());
+                }
+                match ask {
+                    Ask::MarkRead => self.read(&chat)?,
+                    // A draft stays: it isn't what was sent.
+                    Ask::Reply(text) if !text.trim().is_empty() => {
+                        let text = text.trim().to_owned();
+                        self.queue(&chat, text, String::new(), false, String::new())?;
+                        self.send_next(&chat)?;
+                        self.show_conversation()?;
+                    }
+                    Ask::Reply(_) => {}
+                }
+                self.show_chats()?;
             }
             Command::Active(active) => {
                 self.active = active;
@@ -971,6 +1024,7 @@ impl Engine {
         if std::mem::take(&mut self.remember) {
             Config {
                 server: self.server.clone(),
+                applets: self.allow_applets,
             }
             .save(&self.paths)?;
             let (server, password) = (self.server.clone(), api.password().to_owned());
@@ -1631,6 +1685,18 @@ impl Engine {
             drafts: chats.iter().filter(|c| View::Drafts.shows(c)).count(),
             bookmarks: bookmarks.len(),
         }));
+        let shared = self.allow_applets.then(|| {
+            chats
+                .iter()
+                .filter(|c| c.category == Category::Known)
+                .take(SHARED)
+                .map(|c| rows::chat_row(c, &self.contacts))
+                .collect()
+        });
+        if self.shared != shared {
+            self.shared.clone_from(&shared);
+            (self.ui)(UiEvent::Applets(shared));
+        }
         // Searching looks through every chat, whichever view is chosen.
         let matches = |c: &StoredChat, row: &ChatRow| {
             row.title.to_lowercase().contains(&self.search)

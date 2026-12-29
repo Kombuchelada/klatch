@@ -35,6 +35,9 @@ impl Paths {
 pub struct Config {
     #[serde(default)]
     pub server: String,
+    /// Whether applets and scripts may list chats and answer.
+    #[serde(default)]
+    pub applets: bool,
 }
 
 impl Config {

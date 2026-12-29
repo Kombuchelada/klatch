@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.4] - 2026-12-29
+
+- Applets for any desktop, and scripts, can list recent chats, open them and reply over D-Bus. It's off until you turn on "Allow Applets" in the new menu above the list of chats. [How to write one](https://github.com/Kombuchelada/klatch/blob/main/docs/applets.md).
+- Klatch can be quit from that menu, for desktops without a tray.
+
 ## [0.1.3] - 2026-12-29
 
 - For servers with BlueBubbles' Private API: reactions, replies, editing, unsending, typing indicators, starting and managing groups, and marking messages as read on your Apple devices. Klatch notices by itself whether the server can do it. Editing is left out where it would crash Messages: on macOS 26 and later, with BlueBubbles Server up to 1.9.12.

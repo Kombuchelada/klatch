@@ -8,7 +8,7 @@ use std::{
 use klatch_core::{
     api::Act,
     config::Paths,
-    engine::{Command, Conversation, Handle, Phase, UiEvent, View, spawn},
+    engine::{Ask, Command, Conversation, Handle, Phase, UiEvent, View, spawn},
     rows::MessageRow,
 };
 use klatch_fake_server::{PASSWORD, Sending, Server};
@@ -397,6 +397,94 @@ async fn strangers_and_spam_stay_out_of_the_way() {
         _ => None,
     });
     assert_eq!(&read, friend);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn applets_reach_friends_only_and_only_while_allowed() {
+    let server = Server::start("127.0.0.1:0").await;
+    let chats = ["friend", "stranger", "spam"].map(|n| format!("any;-;{n}@example.com"));
+    let [friend, stranger, spam] = &chats;
+    for (chat, level) in [(friend, 0), (stranger, 1), (spam, 2)] {
+        let from = chat.trim_start_matches("any;-;");
+        server.add_chat(chat, "", &[from]);
+        server.set_filtered(chat, level);
+        server.add_message(chat, chat, Some(from), minutes_ago(9), "hello", json!({}));
+        server.set_unread(chat, true);
+    }
+    let app = App::sign_in(&server, PASSWORD);
+    app.wait_for(Phase::Online);
+    let ask = |chat: &String, ask| {
+        let chat = chat.clone();
+        app.engine.send(Command::Applet { chat, ask });
+    };
+    let reply = |chat, text: &str| ask(chat, Ask::Reply(text.into()));
+    // The chats applets know about, with how much is unread in each.
+    let told = |app: &App, expected: Option<Vec<(String, i64)>>| {
+        app.wait(&format!("applets told {expected:?}"), |e| match e {
+            UiEvent::Applets(chats) => {
+                let chats: Option<Vec<_>> =
+                    chats.map(|c| c.into_iter().map(|c| (c.guid, c.unread)).collect());
+                (chats == expected).then_some(())
+            }
+            _ => None,
+        });
+    };
+    let sent = || -> Vec<String> { server.sent().into_iter().map(|s| s.content).collect() };
+
+    reply(friend, "too early");
+    app.engine.send(Command::AllowApplets(true));
+    told(&app, Some(vec![(friend.clone(), 1)]));
+
+    app.engine.send(Command::Draft {
+        chat: friend.clone(),
+        text: "Dear".into(),
+    });
+    reply(stranger, "who is this?");
+    reply(spam, "stop");
+    reply(friend, " ");
+    reply(friend, "hi");
+    ask(friend, Ask::MarkRead);
+    told(&app, Some(vec![(friend.clone(), 0)]));
+    eventually("the reply", || sent() == ["hi"]).await;
+    app.engine.send(Command::OpenChat(friend.clone()));
+    app.wait("what was being written", |e| match e {
+        UiEvent::Conversation(c) => (c.guid == *friend && c.draft == "Dear").then_some(()),
+        _ => None,
+    });
+
+    // Still allowed the next time the app starts.
+    let (tx, events) = channel();
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    std::fs::copy(app._dir.path().join("config.toml"), &config).unwrap();
+    let paths = Paths {
+        config,
+        database: dir.path().join("messages.db"),
+        cache: dir.path().to_owned(),
+    };
+    let next = App {
+        engine: spawn(paths, move |e| _ = tx.send(e)),
+        events,
+        _dir: dir,
+    };
+    next.engine.send(Command::Start);
+    next.wait("applets allowed again", |e| match e {
+        UiEvent::Applets(chats) => chats,
+        _ => None,
+    });
+
+    app.engine.send(Command::AllowApplets(false));
+    told(&app, None);
+    reply(friend, "too late");
+    app.engine.send(Command::Send {
+        chat: friend.clone(),
+        text: "bye".into(),
+        files: vec![],
+        sms: false,
+        reply_to: String::new(),
+    });
+    eventually("the last message", || sent().len() > 1).await;
+    assert_eq!(sent(), ["hi", "bye"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

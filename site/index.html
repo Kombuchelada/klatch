@@ -193,6 +193,28 @@ sudo pacman -Sy klatch</code></pre>
         </div>
       </section>
 
+      <section class="k-sec" aria-labelledby="applets">
+        <h2 id="applets">Make your own applet</h2>
+        <p>
+          Klatch can feed an applet for COSMIC, Cinnamon, GNOME, Plasma or anything else, and scripts
+          too. A small D-Bus interface lists recent chats, says when something changes, opens a chat
+          and sends an answer. Your applet needs no Klatch code, no password and no connection of its
+          own, and can be written in any language.
+        </p>
+        <ol>
+          <li>Start Klatch and turn on <strong>Allow Applets</strong> in its menu, above the list of chats. It's off by default, because any program you run can then read those chats and reply as you.</li>
+          <li>Ask for the three most recent chats with the command below.</li>
+          <li>Read <a href="https://github.com/Kombuchelada/klatch/blob/main/docs/applets.md">the guide</a>. It describes everything there is, with <a href="https://github.com/Kombuchelada/klatch/blob/main/docs/applet-example.py">a complete example in Python</a> and a start in JavaScript for GNOME Shell and Cinnamon.</li>
+        </ol>
+        <pre><code>busctl --user call io.github.kombuchelada.klatch /io/github/kombuchelada/klatch \
+    io.github.kombuchelada.klatch.Chats1 List u 3</code></pre>
+        <p>
+          You don't need a Mac to write one: <code>scripts/demo</code> in the
+          <a href="https://github.com/Kombuchelada/klatch">source code</a> offers the same interface
+          with invented chats. Unknown senders and spam are never passed on.
+        </p>
+      </section>
+
       <section class="k-sec" aria-labelledby="status">
         <h2 id="status">Status</h2>
         <p>Klatch is new. How far each part has been checked:</p>
@@ -202,6 +224,7 @@ sudo pacman -Sy klatch</code></pre>
             <tr><td>Reading, searching and live messages</td><td>Used with a real server (BlueBubbles 1.9.12 on macOS 27).</td></tr>
             <tr><td>Sending</td><td>Tested against a stand-in server. <strong>A first message to somebody new hasn't been tried through a real one.</strong></td></tr>
             <tr><td>With the Private API</td><td>Reactions, replies, unsending, passing on what was read, showing others that you type, and starting and using a group work with a real server (BlueBubbles 1.9.12 on macOS 27). So do editing and seeing somebody type, with a newer helper than the one it comes with. <strong>Renaming a group, adding and removing people, and leaving have only been tested against the stand-in server.</strong></td></tr>
+            <tr><td>Applets</td><td>The example and every call work with the demo. <strong>Nobody has made an applet yet.</strong></td></tr>
             <tr><td>Debian 13, Ubuntu 26.04, Fedora, Arch</td><td>Every build is installed on each, and signs in to the stand-in server.</td></tr>
             <tr><td>Plasma 6 on Wayland</td><td>Where it's developed.</td></tr>
             <tr><td>Flatpak</td><td>Signs in and syncs from its sandbox. <strong>Its tray icon, notifications and saved password haven't been tried on a real desktop.</strong></td></tr>
@@ -216,6 +239,7 @@ sudo pacman -Sy klatch</code></pre>
           <details open><summary>Can I use it without a Mac?</summary><p>No. The messages come from a Mac of yours that is signed in to iMessage and runs BlueBubbles Server.</p></details>
           <details><summary>Which features of iMessage are missing?</summary><p>Sending message effects and changing a group's photo. Sending reactions, replies and edits, unsending, showing when somebody types, starting a group, and marking messages as read on your Apple devices work only if your server has BlueBubbles' <a href="#private-api">Private API</a>, for which macOS has to be modified. Without it, reactions, replies and edits by others are still shown.</p></details>
           <details><summary>Does it work outside KDE?</summary><p>It should, with Plasma's look, but nobody has tried yet. If you do, <a href="https://github.com/Kombuchelada/kombuchelada.github.io/discussions">say how it went</a>.</p></details>
+          <details><summary>Can I make an applet for my desktop?</summary><p>Yes, for any desktop and in any language. <a href="#applets">Here is how.</a></p></details>
           <details><summary>Where does it keep my messages?</summary><p>On your computer, in a folder only you can read. The <a href="privacy/">privacy page</a> says where.</p></details>
           <details><summary>Is it safe to reach my server over the internet?</summary><p>Use HTTPS or a private network such as Tailscale. The server's interface takes the password in the address of every request.</p></details>
           <details><summary>Can I try it without a server?</summary><p>Yes, from the <a href="https://github.com/Kombuchelada/klatch">source code</a>: <code>scripts/demo</code> runs it with invented conversations.</p></details>

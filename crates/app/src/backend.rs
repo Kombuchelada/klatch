@@ -73,6 +73,8 @@ pub mod qobject {
         #[qproperty(QString, people)]
         /// Whether the other person is writing.
         #[qproperty(bool, typing)]
+        /// Whether applets and scripts may list chats and answer.
+        #[qproperty(bool, applets)]
         type Backend = super::BackendRust;
 
         #[qsignal]
@@ -110,6 +112,9 @@ pub mod qobject {
         fn raise(self: Pin<&mut Self>, token: QString);
         #[qsignal]
         fn toggle(self: Pin<&mut Self>, token: QString);
+        #[qsignal]
+        #[cxx_name = "openRequested"]
+        fn open_requested(self: Pin<&mut Self>, chat: QString, token: QString);
         #[qsignal]
         fn quit(self: Pin<&mut Self>);
 
@@ -204,6 +209,9 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setActive"]
         fn set_active(&self, active: bool);
+        #[qinvokable]
+        #[cxx_name = "allowApplets"]
+        fn allow_applets(&self, on: bool);
     }
 
     impl cxx_qt::Threading for Backend {}
@@ -235,6 +243,7 @@ pub struct BackendRust {
     chat_was: QString,
     people: QString,
     typing: bool,
+    applets: bool,
 }
 
 fn send(command: Command) {
@@ -364,6 +373,10 @@ impl qobject::Backend {
                     let chat = chat.clone();
                     thread.queue(move |this| this.dismiss(chat.as_str().into()))
                 }
+                UiEvent::Applets(chats) => {
+                    let on = chats.is_some();
+                    thread.queue(move |this| this.set_applets(on))
+                }
                 UiEvent::Chats(_) | UiEvent::Recipients(..) => Ok(()),
             };
         });
@@ -372,6 +385,9 @@ impl qobject::Backend {
             _ = thread.queue(move |this| match what {
                 Desktop::Show(token) => this.raise(token.as_str().into()),
                 Desktop::Toggle(token) => this.toggle(token.as_str().into()),
+                Desktop::Open { chat, token } => {
+                    this.open_requested(chat.as_str().into(), token.as_str().into());
+                }
                 Desktop::Quit => this.quit(),
                 Desktop::Tray(there) => this.set_has_tray(there),
             });
@@ -574,6 +590,10 @@ impl qobject::Backend {
             guid: guid.to_string(),
             open,
         });
+    }
+
+    fn allow_applets(&self, on: bool) {
+        send(Command::AllowApplets(on));
     }
 
     fn set_active(&self, active: bool) {

@@ -23,6 +23,8 @@ pub struct ChatRow {
     pub title: String,
     pub preview: String,
     pub time: String,
+    /// The time of the last message in milliseconds, for a chat.
+    pub date: i64,
     pub avatar: String,
     pub is_group: bool,
     pub unread: i64,
@@ -276,6 +278,7 @@ pub fn chat_row(chat: &StoredChat, contacts: &Contacts) -> ChatRow {
         title: chat_title(chat, contacts),
         preview: preview.chars().take(160).collect(),
         time: short_when(local(last.date), Local::now().date_naive()),
+        date: last.date,
         avatar: match chat.participants.as_slice() {
             [one] => person(one, contacts).avatar,
             _ => String::new(),

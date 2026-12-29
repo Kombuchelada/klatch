@@ -118,6 +118,29 @@ secure, so decide for yourself whether it's worth it.
 Message effects and group photos can't be sent. Deleting and bookmarking are always local, so your
 Apple devices keep the message.
 
+## Make your own applet
+
+Klatch can feed an applet for COSMIC, Cinnamon, GNOME, Plasma or anything else, and scripts too. A
+small D-Bus interface lists recent chats, says when something changes, opens a chat and sends an
+answer. Your applet needs no Klatch code, no password and no connection of its own, and can be
+written in any language.
+
+1. Start Klatch and turn on **Allow Applets** in its menu. It's off by default, because any program
+   you run can then read those chats and reply as you.
+2. Ask for the three most recent chats:
+
+   ```sh
+   busctl --user call io.github.kombuchelada.klatch /io/github/kombuchelada/klatch \
+       io.github.kombuchelada.klatch.Chats1 List u 3
+   ```
+
+3. Read [the guide](docs/applets.md). It describes everything there is, with
+   [a complete example in Python](docs/applet-example.py) and a start in JavaScript for GNOME Shell
+   and Cinnamon.
+
+You don't need a Mac to write one: `scripts/demo` offers the same interface with invented chats.
+Unknown senders and spam are never passed on.
+
 ## Status
 
 Klatch is new. How far each part has been checked:
@@ -127,6 +150,7 @@ Klatch is new. How far each part has been checked:
 | Reading, searching and live messages | Used with a real server (BlueBubbles 1.9.12 on macOS 27) |
 | Sending | Tested against the stand-in server in this repository. **A first message to somebody new hasn't been tried through a real one** |
 | With the Private API | Reactions, replies, unsending, passing on what was read, showing others that you type, and starting and using a group work with a real server (BlueBubbles 1.9.12 on macOS 27), and so do editing and seeing somebody type with a newer helper than the one it comes with. **Renaming a group, adding and removing people, and leaving have only been tested against the stand-in server** |
+| Applets | The example and every call work with the demo. **Nobody has made an applet yet** |
 | Debian 13, Ubuntu 26.04, Fedora, Arch | Every build is installed on each, and signs in to the stand-in server |
 | Plasma 6 on Wayland | Where it's developed |
 | Flatpak | Signs in and syncs from its sandbox. **Its tray icon, notifications and saved password haven't been tried on a real desktop** |
