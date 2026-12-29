@@ -10,7 +10,7 @@ use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{
     QByteArray, QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QStringList, QVariant,
 };
-use kbubbles_core::{
+use klatch_core::{
     diff::{Op, diff},
     engine::UiEvent,
     rows::{ChatRow, MessageRow},

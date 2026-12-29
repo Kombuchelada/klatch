@@ -10,8 +10,8 @@ use crate::{
     tray,
 };
 
-const NAME: &str = "io.github.kbubbles";
-const PATH: &str = "/io/github/kbubbles";
+const NAME: &str = "io.github.kombuchelada.klatch";
+const PATH: &str = "/io/github/kombuchelada/klatch";
 const INTERFACE: &str = "org.freedesktop.Application";
 const TOKEN: &str = "activation-token";
 
@@ -53,7 +53,7 @@ async fn show_other() -> zbus::Result<()> {
 /// running and has been told to show itself.
 pub fn claim() -> bool {
     // The demo runs next to the real app, and leaves its name and tray icon alone.
-    if std::env::var_os("KBUBBLES_DEMO").is_some() {
+    if std::env::var_os("KLATCH_DEMO").is_some() {
         return true;
     }
     let (tx, rx) = mpsc::channel();
@@ -75,7 +75,7 @@ pub fn claim() -> bool {
                 }
                 Err(zbus::Error::NameTaken) => {
                     if let Err(e) = show_other().await {
-                        eprintln!("KBubbles is already running, but doesn't respond: {e}");
+                        eprintln!("Klatch is already running, but doesn't respond: {e}");
                     }
                     _ = tx.send(false);
                 }

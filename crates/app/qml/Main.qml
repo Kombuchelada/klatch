@@ -2,12 +2,12 @@ import QtQuick
 import QtQuick.Controls as QQC2
 import org.kde.kirigami as Kirigami
 import org.kde.kwindowsystem
-import io.github.kbubbles
+import io.github.kombuchelada.klatch
 
 Kirigami.ApplicationWindow {
     id: root
 
-    title: Backend.chatTitle ? Backend.chatTitle + " — KBubbles" : "KBubbles"
+    title: Backend.chatTitle ? Backend.chatTitle + " — Klatch" : "Klatch"
     width: Kirigami.Units.gridUnit * 60
     height: Kirigami.Units.gridUnit * 40
     minimumWidth: Kirigami.Units.gridUnit * 18

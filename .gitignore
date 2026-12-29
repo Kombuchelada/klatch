@@ -1,1 +1,4 @@
 /target
+/build
+# Written by the build, with paths of this machine.
+.qmlls.ini

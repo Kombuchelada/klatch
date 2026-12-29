@@ -1,7 +1,7 @@
 [Global]
-IconName=io.github.kbubbles
-DesktopEntry=io.github.kbubbles
-Name=KBubbles
+IconName=io.github.kombuchelada.klatch
+DesktopEntry=io.github.kombuchelada.klatch
+Name=Klatch
 Comment=iMessages through BlueBubbles
 
 [Event/message]

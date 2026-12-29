@@ -4,13 +4,47 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use kbubbles_fake_server::Server;
+use klatch_fake_server::Server;
 use serde_json::json;
 
 const MIN: i64 = 60_000;
 const DAY: i64 = 24 * 60 * MIN;
 
-/// A gradient to stand in for a photo, written by hand to avoid an image library.
+/// A lake in the evening, drawn here so that no photo has to be shipped.
+fn lake(x: f32, y: f32) -> [u8; 3] {
+    let mix = |a: [f32; 3], b: [f32; 3], t: f32| {
+        [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t.clamp(0.0, 1.0))
+    };
+    let shore = 0.62;
+    let land = |x: f32, y: f32| {
+        let far = 0.40 + 0.05 * (x * 7.0).sin() + 0.03 * (x * 17.0 + 1.0).sin();
+        let near = 0.53 + 0.04 * (x * 5.0 + 2.0).sin() + 0.008 * (x * 90.0).sin();
+        let sun = ((x - 0.68) * 1.5).hypot(y - 0.34);
+        let sky = mix([72.0, 104.0, 158.0], [250.0, 190.0, 140.0], y / 0.5);
+        let sky = mix([255.0, 226.0, 180.0], sky, sun * 3.2);
+        if y > near {
+            [38.0, 62.0, 66.0]
+        } else if y > far {
+            mix([92.0, 108.0, 140.0], [142.0, 134.0, 150.0], (y - far) * 6.0)
+        } else if sun < 0.055 {
+            [255.0, 246.0, 220.0]
+        } else {
+            sky
+        }
+    };
+    let color = if y < shore {
+        land(x, y)
+    } else {
+        // The far side again, upside down, darker and broken up by ripples.
+        let depth = (y - shore) / (1.0 - shore);
+        let ripple = 0.012 * (y * 240.0 / (0.4 + depth)).sin() * (0.3 + depth);
+        let mirrored = land(x + ripple, shore - (y - shore) * 1.3 + ripple);
+        mix(mirrored, [28.0, 48.0, 72.0], 0.25 + 0.35 * depth)
+    };
+    color.map(|c| c as u8)
+}
+
+/// Written by hand to avoid an image library.
 fn png(w: u32, h: u32) -> Vec<u8> {
     let crc = |data: &[u8]| {
         !data.iter().fold(!0u32, |mut c, b| {
@@ -29,11 +63,7 @@ fn png(w: u32, h: u32) -> Vec<u8> {
     for y in 0..h {
         raw.push(0);
         for x in 0..w {
-            raw.extend([
-                (60 + 120 * x / w) as u8,
-                (90 + 100 * y / h) as u8,
-                (200 - 80 * x / w) as u8,
-            ]);
+            raw.extend(lake(x as f32 / w as f32, y as f32 / h as f32));
         }
     }
     let (mut a, mut b) = (1u32, 0u32);
@@ -62,6 +92,14 @@ fn png(w: u32, h: u32) -> Vec<u8> {
     }
     out
 }
+
+const LIVE: [&str; 5] = [
+    "Has anybody seen the tent pegs?",
+    "Found them",
+    "These are not our tent pegs",
+    "The forecast says sun all weekend",
+    "I'm packing the raincoats anyway",
+];
 
 #[tokio::main]
 async fn main() {
@@ -97,19 +135,33 @@ async fn main() {
             format!("demo-{n}")
         };
 
-    for i in 0..400 {
-        let from = if i % 3 == 0 { None } else { Some(ana) };
-        let long = "This one runs a little longer so that it wraps over a few lines, the way real messages do when somebody has a lot to say. ".repeat(1 + i % 3);
-        let text = if i % 7 == 0 {
-            long
-        } else {
-            format!("Older message number {i}")
-        };
+    let older = [
+        (true, "Morning! Did the kayak rack ever turn up?"),
+        (false, "It did, two weeks late and in three separate boxes"),
+        (true, "Naturally"),
+        (
+            false,
+            "The instructions are for a different rack, so I'm going by the picture on the lid. \
+             If it falls off somewhere on the motorway, remember that I was optimistic about it.",
+        ),
+        (true, "I'll bring the good straps"),
+        (true, "And a camera"),
+        (false, "Very supportive"),
+        (true, "Lunch on Thursday?"),
+        (false, "Thursday works. The noodle place?"),
+        (
+            true,
+            "Yes, but early. Last time we stood outside for forty minutes, in the rain, while \
+             Cleo explained the rules of cricket to somebody who hadn't asked.",
+        ),
+        (false, "I was the somebody"),
+    ];
+    for (i, (hers, text)) in older.iter().cycle().take(400).enumerate() {
         say(
             a,
-            from,
+            hers.then_some(ana),
             now - 9 * DAY + i as i64 * 20 * MIN,
-            &text,
+            text,
             json!({}),
         );
     }
@@ -131,13 +183,13 @@ async fn main() {
         a,
         Some(ana),
         now - 50 * MIN,
-        "Perfect. Directions are here https://example.com/map?from=home&to=lake and <b>parking</b> is free",
+        "Perfect. Directions are here https://example.com/map?from=home&to=lake and parking is free",
         json!({}),
     );
     let q = say(
         a,
         Some(ana),
-        now - 49 * MIN,
+        now - 47 * MIN,
         "Should I bring the big cooler or the small one?",
         json!({}),
     );
@@ -148,7 +200,7 @@ async fn main() {
         now - 48 * MIN,
         "\u{fffc}",
         json!({"attachments": [
-        {"guid": "photo-1", "mimeType": "image/png", "transferName": "cooler.png", "totalBytes": 1_600_000, "width": 900, "height": 600}]}),
+        {"guid": "photo-1", "mimeType": "image/png", "transferName": "lake.png", "totalBytes": 1_600_000, "width": 900, "height": 600}]}),
     );
     say(
         a,
@@ -223,15 +275,6 @@ async fn main() {
         {"guid": "doc-1", "mimeType": "application/pdf", "transferName": "Cabin rental.pdf", "totalBytes": 184_000}]}),
     );
 
-    // Listed, but not on the server's disk.
-    say(
-        g,
-        Some(cleo),
-        now - 99 * MIN,
-        "\u{fffc}",
-        json!({"attachments": [
-        {"guid": "gone", "mimeType": "image/jpeg", "transferName": "IMG_20261227_194205461.jpg", "totalBytes": 3_572_843, "width": 4032, "height": 3024}]}),
-    );
     say(
         g,
         Some(ben),
@@ -251,16 +294,26 @@ async fn main() {
     );
     s.set_unread(&unread, true);
     let names = [
-        "Dana Whitfield",
-        "Élodie Marchand",
-        "Farid Haddad",
-        "Grace Lindqvist",
-        "Hiro Tanaka",
-        "Ines Castellanos",
-        "Jonas",
-        "Keiko Mori",
+        ("Dana Whitfield", "Sounds good, see you then"),
+        ("Élodie Marchand", "I found your umbrella"),
+        ("Farid Haddad", "Can you send me that recipe?"),
+        ("Grace Lindqvist", "Happy birthday!! 🎂"),
+        ("Hiro Tanaka", "Just landed, what a flight"),
+        ("Ines Castellanos", "The keys are with the neighbour"),
+        ("Jonas", "ok"),
+        ("Keiko Mori", "Thank you for yesterday"),
     ];
-    for (i, name) in names.into_iter().enumerate() {
+    let lakes = [
+        "Is the lake warm enough to swim yet?",
+        "We could rent the cabin by the lake again",
+        "The road around the lake is closed until June",
+        "Pictures from the lake are in the album",
+        "No signal at the lake, I'll call tonight",
+        "Whoever pushed me into the lake owes me a phone",
+        "lake?",
+        "Next year a lake without mosquitoes, please",
+    ];
+    for (i, (name, text)) in names.into_iter().enumerate() {
         let i = i as i64;
         let phone = format!("+1212555{:04}", 200 + i);
         let guid = format!("any;-;{phone}");
@@ -268,12 +321,23 @@ async fn main() {
         s.add_chat(&guid, "", &[&phone]);
         say(
             &guid,
-            Some(&phone),
-            now - (1 + i) * DAY,
-            "Sounds good, see you then",
+            (i % 3 > 0).then_some(&phone),
+            now - (20 + 9 * i) * DAY,
+            lakes[i as usize],
             json!({}),
         );
+        say(&guid, Some(&phone), now - (1 + i) * DAY, text, json!({}));
     }
+
+    // Listed, but not on the server's disk.
+    say(
+        "any;-;+12125550200",
+        Some("+12125550200"),
+        now - DAY - MIN,
+        "\u{fffc}",
+        json!({"attachments": [
+        {"guid": "gone", "mimeType": "image/jpeg", "transferName": "IMG_20261227_194205461.jpg", "totalBytes": 3_572_843, "width": 4032, "height": 3024}]}),
+    );
 
     for i in 0..40 {
         let phone = format!("+1646555{:04}", 100 + i);
@@ -306,7 +370,7 @@ async fn main() {
             &format!("live-{i}"),
             Some(ben),
             at,
-            &format!("Live message {}", i + 1),
+            LIVE[i as usize % LIVE.len()],
             json!({}),
         );
         s.emit("new-message", m);

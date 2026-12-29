@@ -8,12 +8,15 @@ use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QQuickStyle, QString, Q
 use cxx_qt_lib_extras::QApplication;
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        return println!("klatch {}", env!("CARGO_PKG_VERSION"));
+    }
     if !instance::claim() {
         return;
     }
     // KDE's desktop style paints with QtWidgets, so this needs the widgets application class.
     let mut app = QApplication::new();
-    QGuiApplication::set_desktop_file_name(&QString::from("io.github.kbubbles"));
+    QGuiApplication::set_desktop_file_name(&QString::from("io.github.kombuchelada.klatch"));
     if std::env::var_os("QT_QUICK_CONTROLS_STYLE").is_none() {
         QQuickStyle::set_style(&QString::from("org.kde.desktop"));
     }
@@ -21,7 +24,9 @@ fn main() {
     backend::qobject::QGuiApplication::set_quit_on_last_window_closed(false);
     let mut engine = QQmlApplicationEngine::new();
     if let Some(engine) = engine.as_mut() {
-        engine.load(&QUrl::from("qrc:/qt/qml/io/github/kbubbles/qml/Main.qml"));
+        engine.load(&QUrl::from(
+            "qrc:/qt/qml/io/github/kombuchelada/klatch/qml/Main.qml",
+        ));
     }
     if let Some(app) = app.as_mut() {
         app.exec();

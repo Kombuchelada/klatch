@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import QtQuick.Controls as QQC2
 import QtQuick.Dialogs
 import org.kde.kirigami as Kirigami
-import io.github.kbubbles
+import io.github.kombuchelada.klatch
 
 QQC2.ToolBar {
     id: root

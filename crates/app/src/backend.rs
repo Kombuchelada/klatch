@@ -8,7 +8,7 @@ use std::pin::Pin;
 
 use cxx_qt::Threading;
 use cxx_qt_lib::{QString, QStringList, QUrl};
-use kbubbles_core::engine::{Command, Phase, UiEvent, View};
+use klatch_core::engine::{Command, Phase, UiEvent, View};
 
 use crate::hub::{self, Desktop};
 

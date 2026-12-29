@@ -5,12 +5,12 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use kbubbles_core::{
+use klatch_core::{
     config::Paths,
     engine::{Command, Conversation, Handle, Phase, UiEvent, View, spawn},
     rows::MessageRow,
 };
-use kbubbles_fake_server::{PASSWORD, Sending, Server};
+use klatch_fake_server::{PASSWORD, Sending, Server};
 use serde_json::json;
 
 const CHAT: &str = "any;-;+15550100001";

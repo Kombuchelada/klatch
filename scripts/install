@@ -2,13 +2,13 @@
 # Builds a release and installs it for the current user under ~/.local.
 set -eu
 cd "$(dirname "$0")/.."
-cargo build --release -p kbubbles
-install -Dm755 target/release/kbubbles ~/.local/bin/kbubbles
-for icon in io.github.kbubbles io.github.kbubbles-unread; do
+cargo build --release -p klatch
+install -Dm755 target/release/klatch ~/.local/bin/klatch
+for icon in io.github.kombuchelada.klatch io.github.kombuchelada.klatch-unread; do
     install -Dm644 "data/$icon.svg" ~/.local/share/icons/hicolor/scalable/apps/"$icon.svg"
 done
 # Without this file the desktop shows no notifications.
-install -Dm644 data/kbubbles.notifyrc ~/.local/share/knotifications6/kbubbles.notifyrc
+install -Dm644 data/klatch.notifyrc ~/.local/share/knotifications6/klatch.notifyrc
 # The full path, because a desktop session doesn't always have ~/.local/bin on its PATH.
-sed "s|^Exec=.*|Exec=$HOME/.local/bin/kbubbles|" data/io.github.kbubbles.desktop > target/io.github.kbubbles.desktop
-install -Dm644 target/io.github.kbubbles.desktop ~/.local/share/applications/io.github.kbubbles.desktop
+sed "s|^Exec=.*|Exec=$HOME/.local/bin/klatch|" data/io.github.kombuchelada.klatch.desktop > target/io.github.kombuchelada.klatch.desktop
+install -Dm644 target/io.github.kombuchelada.klatch.desktop ~/.local/share/applications/io.github.kombuchelada.klatch.desktop

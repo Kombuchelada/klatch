@@ -1269,7 +1269,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "kbubbles"
+name = "klatch"
 version = "0.1.0"
 dependencies = [
  "cxx",
@@ -1277,14 +1277,14 @@ dependencies = [
  "cxx-qt-build",
  "cxx-qt-lib",
  "cxx-qt-lib-extras",
- "kbubbles-core",
+ "klatch-core",
  "ksni",
  "tokio",
  "zbus",
 ]
 
 [[package]]
-name = "kbubbles-core"
+name = "klatch-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -1294,7 +1294,7 @@ dependencies = [
  "futures-util",
  "imagesize",
  "kamadak-exif",
- "kbubbles-fake-server",
+ "klatch-fake-server",
  "linkify",
  "oo7",
  "reqwest",
@@ -1308,7 +1308,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "kbubbles-fake-server"
+name = "klatch-fake-server"
 version = "0.1.0"
 dependencies = [
  "axum",

@@ -2,7 +2,7 @@
 
 use std::sync::{Mutex, OnceLock};
 
-use kbubbles_core::{
+use klatch_core::{
     config::Paths,
     engine::{self, Handle, UiEvent},
 };
