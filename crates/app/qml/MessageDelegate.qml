@@ -29,6 +29,21 @@ Item {
     required property bool pending
     required property bool canRetry
     required property bool canDiscard
+    required property bool bookmarked
+
+    property bool selecting: false
+    property bool selected: false
+    /// Keeps the text selection visible although something else has the focus.
+    property bool keepSelection: false
+    readonly property alias selectedText: message.selectedText
+    /// Exists on the Mac, rather than only here.
+    readonly property bool selectable: !isEvent && !pending && !canDiscard
+
+    signal toggled
+    signal menuRequested(string link)
+
+    Keys.onMenuPressed: if (!isEvent)
+        menuRequested("")
 
     readonly property bool inGroup: sender.length > 0
     readonly property int avatarSpace: inGroup ? Kirigami.Units.iconSizes.medium + Kirigami.Units.largeSpacing : 0
@@ -40,7 +55,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: Kirigami.Theme.textColor
-        opacity: root.guid === root.ListView.view?.found ? 0.18 : 0
+        opacity: root.guid === root.ListView.view?.found ? 0.18 : root.selected ? 0.12 : 0
         Behavior on opacity {
             NumberAnimation {
                 duration: Kirigami.Units.veryLongDuration
@@ -54,7 +69,7 @@ Item {
         anchors {
             left: parent.left
             right: parent.right
-            leftMargin: Kirigami.Units.largeSpacing
+            leftMargin: Kirigami.Units.largeSpacing + (root.selecting ? check.width + Kirigami.Units.largeSpacing : 0)
             rightMargin: Kirigami.Units.largeSpacing
         }
         spacing: Kirigami.Units.smallSpacing / 2
@@ -117,6 +132,12 @@ Item {
                 Layout.maximumWidth: root.maxBubble
                 opacity: root.pending ? 0.6 : 1
 
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    onPressedChanged: if (pressed)
+                        root.menuRequested(message.hoveredLink)
+                }
+
                 Repeater {
                     model: root.attachments ? JSON.parse(root.attachments) : []
                     AttachmentItem {
@@ -167,14 +188,27 @@ Item {
                             }
                         }
 
-                        Kirigami.SelectableLabel {
+                        // Not a SelectableLabel, because that brings its own menu.
+                        TextEdit {
                             id: message
                             Layout.fillWidth: true
+                            readOnly: true
+                            selectByMouse: true
+                            persistentSelection: root.keepSelection
+                            color: Kirigami.Theme.textColor
+                            selectionColor: Kirigami.Theme.highlightColor
+                            selectedTextColor: Kirigami.Theme.highlightedTextColor
                             text: root.html || root.body
                             textFormat: root.html ? TextEdit.RichText : TextEdit.PlainText
                             wrapMode: TextEdit.Wrap
+                            font.family: Kirigami.Theme.defaultFont.family
                             font.pointSize: Kirigami.Theme.defaultFont.pointSize * (root.bigEmoji ? 3 : 1)
                             onLinkActivated: link => Qt.openUrlExternally(link)
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: root.body
+                            HoverHandler {
+                                cursorShape: message.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor
+                            }
                         }
                     }
                 }
@@ -206,7 +240,7 @@ Item {
                 }
 
                 RowLayout {
-                    visible: root.lastInRun || root.failed || root.status.length > 0
+                    visible: root.lastInRun || root.failed || root.bookmarked || root.status.length > 0
                     Layout.alignment: root.fromMe ? Qt.AlignRight : Qt.AlignLeft
                     Layout.leftMargin: Kirigami.Units.smallSpacing
                     Layout.rightMargin: Kirigami.Units.smallSpacing
@@ -216,6 +250,13 @@ Item {
                         source: "data-error-symbolic"
                         implicitWidth: Kirigami.Units.iconSizes.small
                         implicitHeight: implicitWidth
+                    }
+                    Kirigami.Icon {
+                        visible: root.bookmarked
+                        source: "bookmarks-symbolic"
+                        implicitWidth: Kirigami.Units.iconSizes.small
+                        implicitHeight: implicitWidth
+                        Accessible.name: "Bookmarked"
                     }
                     QQC2.Label {
                         text: root.time + (root.status ? " · " + root.status : "")
@@ -250,5 +291,27 @@ Item {
                 Layout.fillWidth: true
             }
         }
+    }
+
+    QQC2.CheckBox {
+        id: check
+        visible: root.selecting && root.selectable
+        anchors {
+            left: parent.left
+            leftMargin: Kirigami.Units.largeSpacing
+            bottom: parent.bottom
+            bottomMargin: Kirigami.Units.smallSpacing
+        }
+        checked: root.selected
+        Accessible.name: root.body
+    }
+    // Everything else in the message is out of reach meanwhile.
+    MouseArea {
+        anchors.fill: parent
+        enabled: root.selecting
+        visible: enabled
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onClicked: if (root.selectable)
+            root.toggled()
     }
 }

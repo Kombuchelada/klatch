@@ -5,13 +5,14 @@ server. The interface is Kirigami/QML; everything behind it is Rust. It is not a
 the BlueBubbles project.
 
 **This is a prototype.** It shows chats, history, pictures and live messages, sends text and
-files, searches everything, and notifies about new messages. Closing the window leaves it in the
-tray.
+files, searches everything, and notifies about new messages. Messages can be copied, forwarded,
+bookmarked and deleted. Closing the window leaves it in the tray.
 
 What it leaves out, and why:
 
 - Reactions, replies, edits, unsending and typing need the server's Private API, which isn't used.
-- Starting a conversation with someone new isn't built yet.
+- New conversations are with one person. Starting a group needs the Private API too.
+- Bookmarks and deleting are local. Apple devices keep the message.
 - Recently deleted messages, and drafts from Apple devices, aren't in the server's API. The drafts
   listed here are the ones written here.
 - Reading something here doesn't mark it read on Apple devices. The other way round works.
@@ -43,6 +44,7 @@ Rules worth keeping:
 - A wrong password is never retried automatically: the server blocks repeated attempts.
 - Nothing is ever sent twice without the user asking. The server can fail to answer about a message
   that did go out, so such a message is marked "may not have been sent" and left alone.
+- An address is only completed when it is certain whom it reaches. Anything else isn't offered.
 - Strangers and spam never cause notifications.
 - Message text is untrusted, in notifications too. Only `rows::linked`, `rows::hit_row` and
   `rows::notification` produce HTML. `linked` adds links and `hit_row` bold; nothing else adds markup.

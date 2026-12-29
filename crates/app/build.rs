@@ -9,7 +9,10 @@ fn main() {
         "qml/AttachmentItem.qml",
         "qml/Composer.qml",
         "qml/ContactAvatar.qml",
+        "qml/MessageInfoDialog.qml",
         "qml/Notifier.qml",
+        "qml/RecipientDialog.qml",
+        "qml/SelectionBar.qml",
         "qml/SignInDialog.qml",
     ]))
     .files(["src/backend.rs", "src/row_model.rs"])

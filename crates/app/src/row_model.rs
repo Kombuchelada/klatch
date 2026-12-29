@@ -8,7 +8,7 @@ use std::pin::Pin;
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{
-    QByteArray, QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QVariant,
+    QByteArray, QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QStringList, QVariant,
 };
 use kbubbles_core::{
     diff::{Op, diff},
@@ -37,10 +37,12 @@ pub mod qobject {
         type QList_i32 = cxx_qt_lib::QList<i32>;
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qstringlist.h");
+        type QStringList = cxx_qt_lib::QStringList;
     }
 
     extern "RustQt" {
-        /// Set `kind` to "chats" or "messages".
+        /// Set `kind` to "chats", "messages" or "recipients".
         #[qobject]
         #[base = QAbstractListModel]
         #[qml_element]
@@ -55,6 +57,11 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "indexOf"]
         fn index_of(&self, guid: &QString) -> i32;
+
+        /// What these messages say, in the order they were written.
+        #[qinvokable]
+        #[cxx_name = "textOf"]
+        fn text_of(&self, guids: &QStringList) -> QString;
 
         #[qinvokable]
         #[cxx_override]
@@ -186,13 +193,14 @@ impl Row {
                 24 => b(&m.pending),
                 25 => b(&m.can_retry),
                 26 => b(&m.can_discard),
+                29 => b(&m.bookmarked),
                 _ => QVariant::default(),
             },
         }
     }
 }
 
-const ROLES: [&str; 29] = [
+const ROLES: [&str; 30] = [
     "guid",
     "title",
     "preview",
@@ -222,6 +230,7 @@ const ROLES: [&str; 29] = [
     "canDiscard",
     "section",
     "message",
+    "bookmarked",
 ];
 /// Qt::UserRole + 1
 const FIRST_ROLE: i32 = 257;
@@ -231,20 +240,24 @@ pub struct RowModelRust {
     kind: QString,
     count: i32,
     rows: Vec<Row>,
-    /// The chat the rows belong to.
+    /// The chat the rows belong to, or what was searched for. Rows that belong to something else
+    /// are a new list rather than a change to this one.
     chat: String,
 }
 
 impl qobject::RowModel {
     fn listen(self: Pin<&mut Self>) {
-        let chats = self.kind().to_string() == "chats";
+        let kind = self.kind().to_string();
         let thread = self.qt_thread();
         hub::listen(move |event| {
             let (chat, rows): (_, Vec<Row>) = match event {
-                UiEvent::Chats(rows) if chats => {
+                UiEvent::Chats(rows) if kind == "chats" => {
                     (String::new(), rows.iter().cloned().map(Row::Chat).collect())
                 }
-                UiEvent::Conversation(c) if !chats => (
+                UiEvent::Recipients(query, rows) if kind == "recipients" => {
+                    (query.clone(), rows.iter().cloned().map(Row::Chat).collect())
+                }
+                UiEvent::Conversation(c) if kind == "messages" => (
                     c.guid.clone(),
                     c.rows.iter().cloned().map(Row::Message).collect(),
                 ),
@@ -259,6 +272,22 @@ impl qobject::RowModel {
         let guid = guid.to_string();
         let found = self.rows.iter().position(|r| r.key() == guid);
         found.map_or(-1, |i| i as i32)
+    }
+
+    fn text_of(&self, guids: &QStringList) -> QString {
+        let guids: Vec<String> = guids.iter().map(QString::to_string).collect();
+        let texts: Vec<&str> = self
+            .rows
+            .iter()
+            .rev()
+            .filter_map(|r| match r {
+                Row::Message(m) if !m.text.is_empty() && guids.contains(&m.guid) => {
+                    Some(m.text.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        QString::from(&texts.join("\n"))
     }
 
     fn show(mut self: Pin<&mut Self>, chat: String, rows: Vec<Row>) {

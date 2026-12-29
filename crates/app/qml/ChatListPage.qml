@@ -10,6 +10,7 @@ Kirigami.ScrollablePage {
 
     /// `message` is empty, or the message to open the chat at.
     signal chosen(string guid, string message)
+    signal newMessage
 
     property string searchText
     /// The search result last opened.
@@ -24,10 +25,13 @@ Kirigami.ScrollablePage {
     /// Only the unread chats of the view.
     property bool unreadOnly: false
 
+    function canBeUnread(view) {
+        return view !== "drafts" && view !== "bookmarks";
+    }
     function show(newView, unread) {
         view = newView;
-        // Drafts are few, and being unread has nothing to do with them.
-        unreadOnly = unread && newView !== "drafts";
+        // Being unread has nothing to do with these.
+        unreadOnly = unread && canBeUnread(newView);
         Backend.setView(view, unreadOnly);
     }
 
@@ -59,6 +63,13 @@ Kirigami.ScrollablePage {
             icon: "document-edit-symbolic",
             count: Backend.drafts,
             empty: "No drafts"
+        },
+        {
+            id: "bookmarks",
+            name: "Bookmarks",
+            icon: "bookmarks-symbolic",
+            count: Backend.bookmarks,
+            empty: "No bookmarks"
         }
     ]
     readonly property var current: views.find(v => v.id === view)
@@ -89,6 +100,16 @@ Kirigami.ScrollablePage {
                 if (first)
                     page.chosen(first.guid, first.message);
             }
+        }
+
+        QQC2.ToolButton {
+            icon.name: "mail-message-new-symbolic"
+            text: "New message"
+            display: QQC2.AbstractButton.IconOnly
+            QQC2.ToolTip.text: text + " (Ctrl+N)"
+            QQC2.ToolTip.visible: hovered
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+            onClicked: page.newMessage()
         }
 
         QQC2.ToolButton {
@@ -126,7 +147,7 @@ Kirigami.ScrollablePage {
                     icon.name: "mail-unread-symbolic"
                     checkable: true
                     checked: page.unreadOnly
-                    enabled: page.view !== "drafts"
+                    enabled: page.canBeUnread(page.view)
                     onTriggered: page.show(page.view, !page.unreadOnly)
                 }
             }

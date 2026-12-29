@@ -1,6 +1,6 @@
 //! What the UI shows: one row per chat and one per message, ready to paint.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Datelike, Local, NaiveDate};
 use linkify::{LinkFinder, LinkKind};
@@ -9,7 +9,8 @@ use serde::Serialize;
 use crate::{
     api::ApiAttachment,
     store::{
-        Contact, Hit, MATCH_END, MATCH_START, Sending, StoredChat, StoredMessage, address_key,
+        Category, Contact, Hit, MATCH_END, MATCH_START, Sending, StoredChat, StoredMessage,
+        address_key, full_address,
     },
 };
 
@@ -85,6 +86,7 @@ pub struct MessageRow {
     pub reply_to: String,
     /// JSON list of [`AttachmentView`].
     pub attachments: String,
+    pub bookmarked: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -148,7 +150,7 @@ pub fn person(address: &str, contacts: &Contacts) -> Contact {
         .cloned()
         .unwrap_or_else(|| Contact {
             name: pretty_address(address),
-            avatar: String::new(),
+            ..Default::default()
         })
 }
 
@@ -180,12 +182,12 @@ pub fn chat_title(chat: &StoredChat, contacts: &Contacts) -> String {
 }
 
 /// Text without the placeholder character Messages puts where attachments go.
-fn clean(text: &str) -> &str {
+pub fn clean(text: &str) -> &str {
     text.trim_matches(|c: char| c == '\u{fffc}' || c == '\u{fffd}' || c.is_whitespace())
 }
 
 /// The attachments worth showing.
-fn visible(all: &[ApiAttachment]) -> impl Iterator<Item = &ApiAttachment> {
+pub fn visible(all: &[ApiAttachment]) -> impl Iterator<Item = &ApiAttachment> {
     let has_size = |a: &ApiAttachment| a.width.unwrap_or(0.0) > 0.0;
     all.iter().enumerate().filter_map(move |(i, a)| {
         let internal = a.hide_attachment
@@ -298,6 +300,123 @@ pub fn hit_row(hit: &Hit, chat: &StoredChat, contacts: &Contacts) -> ChatRow {
         unread: 0,
         ..chat_row(chat, contacts)
     }
+}
+
+/// Bookmarked messages, shown like search results.
+pub fn bookmark_row(m: &StoredMessage, chat: &StoredChat, contacts: &Contacts) -> ChatRow {
+    let hit = Hit {
+        guid: m.guid.clone(),
+        chat: chat.guid.clone(),
+        date: m.date,
+        from_me: m.from_me,
+        sender: m.sender.clone(),
+        excerpt: summary(m).chars().take(160).collect(),
+    };
+    hit_row(&hit, chat, contacts)
+}
+
+/// Who a message can go to: chats, then people from the contacts without one, then whatever
+/// address was typed. `prefix` starts the id of a chat that doesn't exist yet.
+pub fn recipients(
+    query: &str,
+    chats: &[StoredChat],
+    contacts: &Contacts,
+    prefix: &str,
+) -> Vec<ChatRow> {
+    let query = query.trim().to_lowercase();
+    let digits: String = query.chars().filter(char::is_ascii_digit).collect();
+    let is_number = !digits.is_empty() && !query.contains(char::is_alphabetic);
+    let matches = |name: &str, address: &str| {
+        name.to_lowercase().contains(&query)
+            || address.to_lowercase().contains(&query)
+            || is_number && address.contains(&digits)
+    };
+    let mut have = HashSet::new();
+    let mut rows = Vec::new();
+    for chat in chats.iter().filter(|c| c.category != Category::Spam) {
+        let row = chat_row(chat, contacts);
+        let people = &chat.participants;
+        if let ([one], false) = (people.as_slice(), chat.is_group) {
+            have.insert(address_key(one));
+        }
+        if matches(&row.title, "") || people.iter().any(|p| matches(&person(p, contacts).name, p)) {
+            let who = match people.as_slice() {
+                [one] => pretty_address(one),
+                many => many
+                    .iter()
+                    .map(|p| first_name(p, contacts))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            };
+            rows.push(ChatRow {
+                section: "Chats",
+                preview: who,
+                time: String::new(),
+                unread: 0,
+                ..row
+            });
+        }
+    }
+    // Someone's own chat comes before the groups they are in.
+    rows.sort_by_key(|r| !r.title.to_lowercase().contains(&query));
+    let new = |address: &str, title: &str, avatar: &str, section| ChatRow {
+        guid: format!("{prefix}{address}"),
+        title: title.to_owned(),
+        preview: pretty_address(address),
+        avatar: avatar.to_owned(),
+        section,
+        ..Default::default()
+    };
+    let mut people: Vec<(&String, &Contact)> = contacts
+        .iter()
+        .filter(|(key, c)| {
+            !c.address.is_empty() && !have.contains(*key) && matches(&c.name, &c.address)
+        })
+        .collect();
+    people.sort_by_cached_key(|(_, c)| (c.name.to_lowercase(), c.address.clone()));
+    let typed = full_address(&query).filter(|a| {
+        let key = address_key(a);
+        !have.contains(&key) && contacts.get(&key).is_none_or(|c| c.address != *a)
+    });
+    rows.extend(
+        people
+            .into_iter()
+            .map(|(_, c)| new(&c.address, &c.name, &c.avatar, "Contacts")),
+    );
+    rows.extend(typed.map(|a| new(&a, &pretty_address(&a), "", "New Address")));
+    rows
+}
+
+/// Everything known about a message, as a JSON list of `[label, text]`.
+pub fn message_info(m: &StoredMessage, contacts: &Contacts) -> String {
+    let who = person(&m.sender, contacts).name;
+    let address = pretty_address(&m.sender);
+    let when = |ms: i64| {
+        local(ms)
+            .format("%A, %B %-d, %Y at %-I:%M:%S %p")
+            .to_string()
+    };
+    let mut lines: Vec<(&str, String)> = vec![(
+        "From",
+        match (m.from_me, who == address) {
+            (true, _) => "You".into(),
+            (false, true) => address,
+            (false, false) => format!("{who}, {address}"),
+        },
+    )];
+    let mut time = |label, at: Option<i64>| lines.extend(at.map(|at| (label, when(at))));
+    time(if m.from_me { "Sent" } else { "Received" }, Some(m.date));
+    time("Delivered", m.date_delivered.filter(|_| m.from_me));
+    time(if m.from_me { "Read" } else { "Read by you" }, m.date_read);
+    time("Edited", m.date_edited);
+    for a in visible(&m.attachments).map(attachment_view) {
+        lines.push(("Attachment", format!("{} ({})", a.name, a.size)));
+    }
+    if m.error != 0 {
+        lines.push(("Problem", format!("Not delivered (error {})", m.error)));
+    }
+    lines.push(("Message ID", m.guid.clone()));
+    serde_json::to_string(&lines).expect("strings serialize")
 }
 
 /// How far back searching reaches while the history is still being downloaded.
@@ -569,6 +688,7 @@ pub fn message_rows(messages: &[StoredMessage], look: &Lookups) -> Vec<MessageRo
                 who.name
             },
             avatar: if m.from_me { String::new() } else { who.avatar },
+            bookmarked: m.bookmarked,
             ..Default::default()
         };
         rows.push((row, m));

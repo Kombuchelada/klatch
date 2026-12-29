@@ -155,6 +155,24 @@ impl Files {
         self.known.get(&stem(guid)).map(|(p, ..)| p.as_path())
     }
 
+    /// A downloaded file under the name it was sent with, for sending it on.
+    pub fn named(&self, a: &ApiAttachment) -> std::io::Result<PathBuf> {
+        let path = self.path(&a.guid).ok_or(std::io::ErrorKind::NotFound)?;
+        let sent_as = file_name(Path::new(a.transfer_name.as_deref().unwrap_or("")));
+        let mut name = PathBuf::from(sent_as);
+        // The server converts some pictures, so the content decides the ending, if it is known.
+        if let Some(ext) = path.extension().filter(|e| *e != "bin") {
+            name.set_extension(ext);
+        }
+        let dir = self.dir.with_file_name("forwarded").join(stem(&a.guid));
+        fs::create_dir_all(&dir)?;
+        let named = dir.join(name);
+        if !named.exists() {
+            fs::hard_link(path, &named).or_else(|_| fs::copy(path, &named).map(|_| ()))?;
+        }
+        Ok(named)
+    }
+
     pub fn finished(&mut self, guid: &str, result: Result<PathBuf, ApiError>) {
         match result {
             Ok(path) => {

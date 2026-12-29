@@ -46,6 +46,10 @@ pub mod qobject {
         #[qproperty(i32, unread_unknown, cxx_name = "unreadUnknown")]
         #[qproperty(i32, unread_spam, cxx_name = "unreadSpam")]
         #[qproperty(i32, drafts)]
+        #[qproperty(i32, bookmarks)]
+        /// Whether the open chat has yet to start, as an iMessage or, with `sms`, a text message.
+        #[qproperty(bool, choose_service, cxx_name = "chooseService")]
+        #[qproperty(bool, sms)]
         /// Why searching may not find everything yet, or empty.
         #[qproperty(QString, search_limit, cxx_name = "searchLimit")]
         #[qproperty(bool, has_tray, cxx_name = "hasTray")]
@@ -55,6 +59,15 @@ pub mod qobject {
         #[cxx_name = "openFile"]
         fn open_file(self: Pin<&mut Self>, path: QString, reveal: bool);
 
+        /// Text and file addresses to add to what is being written.
+        #[qsignal]
+        fn compose(self: Pin<&mut Self>, text: QString, file_urls: QStringList);
+        /// A JSON list of labels and texts.
+        #[qsignal]
+        #[cxx_name = "messageInfo"]
+        fn message_info(self: Pin<&mut Self>, lines: QString);
+        #[qsignal]
+        fn notice(self: Pin<&mut Self>, text: QString);
         #[qsignal]
         fn jump(self: Pin<&mut Self>, message: QString);
         /// `body` is markup.
@@ -94,7 +107,7 @@ pub mod qobject {
         fn load_older(&self);
         #[qinvokable]
         fn search(&self, text: &QString);
-        /// messages, unknown, spam or drafts
+        /// messages, unknown, spam, drafts or bookmarks
         #[qinvokable]
         #[cxx_name = "setView"]
         fn set_view(&self, view: &QString, unread: bool);
@@ -108,6 +121,19 @@ pub mod qobject {
         fn resend(&self, guid: &QString);
         #[qinvokable]
         fn discard(&self, guid: &QString);
+        #[qinvokable]
+        fn bookmark(&self, messages: &QStringList, on: bool);
+        /// Deletes messages in this app only, or brings them back.
+        #[qinvokable]
+        fn hide(&self, messages: &QStringList, hidden: bool);
+        #[qinvokable]
+        #[cxx_name = "askInfo"]
+        fn ask_info(&self, message: &QString);
+        #[qinvokable]
+        #[cxx_name = "findRecipients"]
+        fn find_recipients(&self, text: &QString);
+        #[qinvokable]
+        fn forward(&self, messages: &QStringList, chat: &QString);
         #[qinvokable]
         #[cxx_name = "saveDraft"]
         fn save_draft(&self, chat: &QString, text: &QString);
@@ -137,6 +163,9 @@ pub struct BackendRust {
     unread_unknown: i32,
     unread_spam: i32,
     drafts: i32,
+    bookmarks: i32,
+    choose_service: bool,
+    sms: bool,
     search_limit: QString,
     has_tray: bool,
 }
@@ -145,6 +174,10 @@ fn send(command: Command) {
     if let Ok(engine) = hub::engine() {
         engine.send(command);
     }
+}
+
+fn strings(list: &QStringList) -> Vec<String> {
+    list.iter().map(QString::to_string).collect()
 }
 
 fn phase_name(phase: Phase) -> &'static str {
@@ -175,8 +208,12 @@ impl qobject::Backend {
                 UiEvent::Conversation(c) => {
                     let (guid, title, loading, older) =
                         (c.guid.clone(), c.title.clone(), c.loading, c.has_older);
-                    let draft = c.draft.clone();
+                    let (draft, choose) = (c.draft.clone(), c.choose_service);
                     thread.queue(move |mut this| {
+                        if this.chat().to_string() != guid {
+                            this.as_mut().set_sms(false);
+                        }
+                        this.as_mut().set_choose_service(choose);
                         this.as_mut().set_draft(draft.as_str().into());
                         this.as_mut().set_chat(guid.as_str().into());
                         this.as_mut().set_chat_title(title.as_str().into());
@@ -195,11 +232,35 @@ impl qobject::Backend {
                         this.as_mut().set_unread_unknown(c.unknown as i32);
                         this.as_mut().set_unread_spam(c.spam as i32);
                         this.as_mut().set_drafts(c.drafts as i32);
+                        this.as_mut().set_bookmarks(c.bookmarks as i32);
                     })
                 }
                 UiEvent::SearchLimit(why) => {
                     let why = why.clone();
                     thread.queue(move |this| this.set_search_limit(why.as_str().into()))
+                }
+                UiEvent::Compose { text, files } => {
+                    let text = text.clone();
+                    let files: Vec<String> = files
+                        .iter()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .collect();
+                    thread.queue(move |this| {
+                        let mut urls = QStringList::default();
+                        for path in &files {
+                            let url = QUrl::from_local_file(&path.as_str().into());
+                            urls.append(url.to_qstring());
+                        }
+                        this.compose(text.as_str().into(), urls);
+                    })
+                }
+                UiEvent::Info(lines) => {
+                    let lines = lines.clone();
+                    thread.queue(move |this| this.message_info(lines.as_str().into()))
+                }
+                UiEvent::Notice(text) => {
+                    let text = text.clone();
+                    thread.queue(move |this| this.notice(text.as_str().into()))
                 }
                 UiEvent::Jump(message) => {
                     let message = message.clone();
@@ -221,7 +282,7 @@ impl qobject::Backend {
                     let chat = chat.clone();
                     thread.queue(move |this| this.dismiss(chat.as_str().into()))
                 }
-                UiEvent::Chats(_) => Ok(()),
+                UiEvent::Chats(_) | UiEvent::Recipients(..) => Ok(()),
             };
         });
         let thread = self.qt_thread();
@@ -282,6 +343,7 @@ impl qobject::Backend {
             "unknown" => View::Unknown,
             "spam" => View::Spam,
             "drafts" => View::Drafts,
+            "bookmarks" => View::Bookmarks,
             _ => View::Messages,
         };
         send(Command::View { view, unread });
@@ -297,15 +359,48 @@ impl qobject::Backend {
                 .filter_map(path)
                 .map(|p| p.to_string().into())
                 .collect(),
+            sms: *self.sms(),
         });
     }
 
     fn resend(&self, guid: &QString) {
-        send(Command::Resend(guid.to_string()));
+        send(Command::Resend {
+            guid: guid.to_string(),
+            sms: *self.sms(),
+        });
     }
 
     fn discard(&self, guid: &QString) {
         send(Command::Discard(guid.to_string()));
+    }
+
+    fn bookmark(&self, messages: &QStringList, on: bool) {
+        send(Command::Bookmark {
+            messages: strings(messages),
+            on,
+        });
+    }
+
+    fn hide(&self, messages: &QStringList, hidden: bool) {
+        send(Command::Hide {
+            messages: strings(messages),
+            hidden,
+        });
+    }
+
+    fn ask_info(&self, message: &QString) {
+        send(Command::Info(message.to_string()));
+    }
+
+    fn find_recipients(&self, text: &QString) {
+        send(Command::Recipients(text.to_string()));
+    }
+
+    fn forward(&self, messages: &QStringList, chat: &QString) {
+        send(Command::Forward {
+            messages: strings(messages),
+            to: chat.to_string(),
+        });
     }
 
     fn save_draft(&self, chat: &QString, text: &QString) {

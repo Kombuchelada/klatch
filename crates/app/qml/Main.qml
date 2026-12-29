@@ -51,6 +51,11 @@ Kirigami.ApplicationWindow {
         root.pageStack.currentIndex = 1;
         conversation.focusComposer();
     }
+    /// For forwarding these messages, or for a new message.
+    function askRecipient(messages) {
+        recipients.messages = messages;
+        recipients.open();
+    }
     function quit() {
         conversation.saveDraft();
         quitting = true;
@@ -78,11 +83,30 @@ Kirigami.ApplicationWindow {
     ChatListPage {
         id: chatList
         onChosen: (guid, message) => root.openChat(guid, message)
+        onNewMessage: root.askRecipient([])
     }
 
     ConversationPage {
         id: conversation
         Kirigami.ColumnView.fillWidth: true
+        onForwarding: messages => root.askRecipient(messages)
+    }
+
+    RecipientDialog {
+        id: recipients
+        onChosen: chat => {
+            if (messages.length === 0)
+                return root.openChat(chat);
+            conversation.saveDraft();
+            conversation.stopSelecting();
+            Backend.forward(messages, chat);
+            root.pageStack.currentIndex = 1;
+        }
+    }
+
+    Component {
+        id: messageInfo
+        MessageInfoDialog {}
     }
 
     SignInDialog {
@@ -109,6 +133,14 @@ Kirigami.ApplicationWindow {
         function onQuit() {
             root.quit();
         }
+        function onMessageInfo(lines) {
+            messageInfo.createObject(root, {
+                lines: JSON.parse(lines)
+            }).open();
+        }
+        function onNotice(text) {
+            root.showPassiveNotification(text, "long");
+        }
         function onOpenFile(path, reveal) {
             const target = reveal ? path.substring(0, path.lastIndexOf("/")) : path;
             Qt.openUrlExternally("file://" + target);
@@ -122,6 +154,10 @@ Kirigami.ApplicationWindow {
     Shortcut {
         sequences: [StandardKey.Quit]
         onActivated: root.quit()
+    }
+    Shortcut {
+        sequences: [StandardKey.New]
+        onActivated: root.askRecipient([])
     }
     Shortcut {
         sequences: [StandardKey.Find, "Ctrl+K"]
