@@ -9,7 +9,7 @@ Item {
 
     required property var attachment
     required property int maxWidth
-    required property VoiceMessages voices
+    required property var voices
     required property bool onScreen
 
     readonly property bool isImage: attachment.kind === "image" && !attachment.error
