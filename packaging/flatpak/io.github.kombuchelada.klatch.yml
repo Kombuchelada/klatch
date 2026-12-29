@@ -13,6 +13,8 @@ finish-args:
   - --socket=fallback-x11
   - --share=ipc
   - --device=dri
+  # Voice messages.
+  - --socket=pulseaudio
   # The tray icon. Notifications, files and the password go through the desktop's portals.
   - --talk-name=org.kde.StatusNotifierWatcher
 cleanup:

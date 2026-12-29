@@ -42,6 +42,8 @@ fn extension(content: &[u8], name: &str) -> &'static str {
         [0x89, b'P', b'N', b'G', ..] => "png",
         [b'G', b'I', b'F', b'8', ..] => "gif",
         [b'%', b'P', b'D', b'F', ..] => "pdf",
+        // The server turns recorded messages into MP3 and keeps their old name.
+        [b'I', b'D', b'3', ..] | [0xFF, 0xFB | 0xF3 | 0xF2, ..] => "mp3",
         [
             b'R',
             b'I',
@@ -60,8 +62,8 @@ fn extension(content: &[u8], name: &str) -> &'static str {
         _ => {
             let wanted = name.rsplit('.').next().unwrap_or("").to_lowercase();
             [
-                "mp4", "mov", "m4a", "mp3", "caf", "wav", "txt", "vcf", "ics", "zip", "docx",
-                "xlsx", "pptx",
+                "mp4", "mov", "m4a", "mp3", "caf", "wav", "amr", "txt", "vcf", "ics", "zip",
+                "docx", "xlsx", "pptx",
             ]
             .into_iter()
             .find(|e| *e == wanted)

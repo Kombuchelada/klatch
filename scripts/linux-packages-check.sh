@@ -86,6 +86,9 @@ kill -0 %2 || fail "the window closed by itself: $(tail -n 20 /tmp/window.log)"
 ! grep -E 'qrc:.*(rror|not installed|not a type|undefined|Unable)' /tmp/window.log >&2 || fail "the interface has errors"
 kill %2 %1
 
+# It is only loaded once a voice message is played, so the window above opens without it.
+[ -n "$(find /usr/lib* -path '*/qml/QtMultimedia/qmldir' -print -quit)" ] || fail "there is no QtMultimedia"
+
 quietly "${remove[@]}"
 for file in "${files[@]}"; do [ ! -e "$file" ] || fail "$file is still there after removing the package"; done
 INSIDE

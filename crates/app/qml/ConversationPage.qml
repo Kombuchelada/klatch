@@ -58,7 +58,12 @@ Kirigami.ScrollablePage {
         target: Backend
         function onChatChanged() {
             page.stopSelecting();
+            voiceMessages.stop();
         }
+    }
+
+    VoiceMessages {
+        id: voiceMessages
     }
 
     // QML can only reach the clipboard through a text field.
@@ -286,6 +291,7 @@ Kirigami.ScrollablePage {
             selecting: page.selecting
             selected: page.selected.includes(guid)
             keepSelection: menu.visible
+            voices: voiceMessages
             onToggled: page.toggle(guid)
             onMenuRequested: link => page.showMenu(this, link)
         }

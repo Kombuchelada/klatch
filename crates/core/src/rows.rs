@@ -211,6 +211,8 @@ fn kind(a: &ApiAttachment) -> &'static str {
         Some("image") => "image",
         Some("video") => "video",
         Some("audio") => "audio",
+        // What an iPhone records comes without a type.
+        _ if a.transfer_name.as_deref().unwrap_or("").ends_with(".caf") => "audio",
         _ => "file",
     }
 }
@@ -851,6 +853,24 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_message_recorded_on_an_iphone_is_audio() {
+        // As the server lists it: named, but without a type.
+        let row = &rows(&[StoredMessage {
+            attachments: vec![ApiAttachment {
+                guid: "voice".into(),
+                transfer_name: Some("Audio Message.caf".into()),
+                ..Default::default()
+            }],
+            ..message("m", "")
+        }])[0];
+        assert!(
+            row.attachments.contains(r#""kind":"audio""#),
+            "{}",
+            row.attachments
+        );
     }
 
     #[test]
