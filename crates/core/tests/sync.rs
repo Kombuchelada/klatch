@@ -230,6 +230,7 @@ async fn what_is_written_is_sent_once_and_in_order() {
             chat: CHAT.into(),
             text: text.into(),
             files,
+            sms: false,
         });
     };
     let sent = || -> Vec<String> { server.sent().into_iter().map(|s| s.content).collect() };
@@ -279,7 +280,10 @@ async fn what_is_written_is_sent_once_and_in_order() {
     let rows = settled(5);
     assert!(rows[4].failed);
     server.set_sending(Sending::Works);
-    app.engine.send(Command::Resend(rows[4].guid.clone()));
+    app.engine.send(Command::Resend {
+        guid: rows[4].guid.clone(),
+        sms: false,
+    });
     let rows = settled(6);
     assert!(rows[5].text == "four" && !rows[5].failed);
     assert_eq!(
@@ -382,4 +386,179 @@ async fn strangers_and_spam_stay_out_of_the_way() {
         _ => None,
     });
     assert_eq!(&read, friend);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_message_reaches_the_right_person_once() {
+    let server = Server::start("127.0.0.1:0").await;
+    server.add_chat(CHAT, "", &[ANA]);
+    server.add_message(CHAT, "m0", Some(ANA), minutes_ago(9), "hi", json!({}));
+    // The last ten digits of one number are a valid number elsewhere.
+    for (name, phone) in [
+        ("Ana", "(555) 010-0001"),
+        ("Dana", "(212) 555-0177"),
+        ("Dan in London", "+44 20 7946 0958"),
+        ("Dan's old number", "555-0199"),
+    ] {
+        server.add_contact(name, phone);
+    }
+    let app = App::sign_in(&server, PASSWORD);
+    app.wait_for(Phase::Online);
+    let recipients = |query: &str| -> Vec<(String, String)> {
+        app.engine.send(Command::Recipients(query.into()));
+        app.wait("recipients", |e| match e {
+            UiEvent::Recipients(q, rows) if q == query => {
+                Some(rows.into_iter().map(|r| (r.title, r.guid)).collect())
+            }
+            _ => None,
+        })
+    };
+    let row = |title: &str, guid: &str| (title.to_owned(), guid.to_owned());
+    let dana = "any;-;+12125550177";
+    assert_eq!(
+        recipients("dan"),
+        [
+            row("Dan in London", "any;-;+442079460958"),
+            row("Dana", dana)
+        ]
+    );
+    assert_eq!(recipients("ana")[0], row("Ana", CHAT));
+    assert_eq!(recipients("(212) 555-0177"), [row("Dana", dana)]);
+    assert_eq!(
+        recipients("212 555 0142"),
+        [row("(212) 555-0142", "any;-;+12125550142")]
+    );
+
+    app.engine.send(Command::OpenChat(dana.into()));
+    app.wait("a new chat", |e| match e {
+        UiEvent::Conversation(c) => (c.choose_service && c.title == "Dana").then_some(()),
+        _ => None,
+    });
+    for text in ["hello", "it's me"] {
+        app.engine.send(Command::Send {
+            chat: dana.into(),
+            text: text.into(),
+            files: vec![],
+            sms: true,
+        });
+    }
+    // The server takes two minutes to answer about the first one, but it has long arrived.
+    app.wait("both messages settled", |e| match e {
+        UiEvent::Conversation(c) => (c.rows.len() == 2
+            && c.rows.iter().all(|r| !r.pending && !r.failed)
+            && !c.choose_service)
+            .then_some(()),
+        _ => None,
+    });
+    let sent: Vec<_> = server
+        .sent()
+        .into_iter()
+        .map(|s| (s.chat, s.content))
+        .collect();
+    assert_eq!(
+        sent,
+        [row("SMS;-;+12125550177", "hello"), row(dana, "it's me")]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn messages_can_be_deleted_bookmarked_and_forwarded_here() {
+    let server = Server::start("127.0.0.1:0").await;
+    let other = "any;-;ben@example.com";
+    server.add_chat(CHAT, "", &[ANA]);
+    server.add_chat(other, "", &["ben@example.com"]);
+    server.add_message(other, "b", None, minutes_ago(99), "hi", json!({}));
+    server.add_file("f1", "application/pdf", b"%PDF-1.4".to_vec());
+    let file = json!({"attachments": [
+        {"guid": "f1", "mimeType": "application/pdf", "transferName": "../Cabin.pdf", "totalBytes": 8}]});
+    server.add_message(CHAT, "m1", Some(ANA), minutes_ago(9), "cabin rental", file);
+    server.add_message(
+        CHAT,
+        "m2",
+        Some(ANA),
+        minutes_ago(8),
+        "cabin secret",
+        json!({}),
+    );
+    let app = App::sign_in(&server, PASSWORD);
+    app.wait_for(Phase::Online);
+    app.engine.send(Command::OpenChat(CHAT.into()));
+    app.wait_for_conversation("both messages", |c| c.rows.len() == 2);
+
+    let some = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    app.engine.send(Command::Bookmark {
+        messages: some(&["m1", "m2"]),
+        on: true,
+    });
+    app.engine.send(Command::Hide {
+        messages: some(&["m2"]),
+        hidden: true,
+    });
+    // It must not come back with the next copy from the server.
+    server.set_offline(true);
+    app.wait_for(Phase::Offline);
+    server.set_offline(false);
+    app.engine.send(Command::Retry);
+    app.wait_for(Phase::Online);
+    app.engine.send(Command::OpenChat(CHAT.into()));
+    let texts = app.wait_for_conversation("the chat again", |_| true);
+    assert_eq!(texts, ["cabin rental"]);
+    let shown = |search: &str, view| -> Vec<(String, String)> {
+        app.engine.send(Command::View {
+            view: View::Drafts,
+            unread: false,
+        });
+        app.engine.send(Command::Search("no such thing".into()));
+        app.wait("an empty list", |e| match e {
+            UiEvent::Chats(rows) => rows.is_empty().then_some(()),
+            _ => None,
+        });
+        app.engine.send(Command::View {
+            view,
+            unread: false,
+        });
+        app.engine.send(Command::Search(search.into()));
+        app.wait("a list", |e| match e {
+            UiEvent::Chats(rows) if !rows.is_empty() => {
+                Some(rows.into_iter().map(|r| (r.message, r.preview)).collect())
+            }
+            _ => None,
+        })
+    };
+    let row = |message: &str, preview: &str| (message.to_owned(), preview.to_owned());
+    assert_eq!(shown("", View::Bookmarks), [row("m1", "cabin rental")]);
+    assert_eq!(
+        shown("", View::Messages),
+        [row("", "cabin rental"), row("", "You: hi")]
+    );
+    assert_eq!(shown("cabin", View::Messages), [row("m1", "cabin rental")]);
+
+    app.engine.send(Command::Hide {
+        messages: some(&["m2"]),
+        hidden: false,
+    });
+    let texts = app.wait_for_conversation("it being back", |c| c.rows.len() == 2);
+    assert_eq!(texts, ["cabin rental", "cabin secret"]);
+
+    // Chosen in any order, forwarded in the order they were written, and only once asked to.
+    app.engine.send(Command::Forward {
+        messages: some(&["m2", "m1"]),
+        to: other.into(),
+    });
+    let mut open = String::new();
+    let (text, files) = app.wait("something to send", |e| match e {
+        UiEvent::Conversation(c) => {
+            open = c.guid;
+            None
+        }
+        UiEvent::Compose { text, files } => Some((text, files)),
+        _ => None,
+    });
+    assert_eq!(
+        (open.as_str(), text.as_str()),
+        (other, "cabin rental\ncabin secret")
+    );
+    assert!(files[0].ends_with("Cabin.pdf") && files[0].starts_with(app._dir.path()));
+    assert_eq!(std::fs::read(&files[0]).unwrap(), b"%PDF-1.4");
+    assert!(server.sent().is_empty());
 }

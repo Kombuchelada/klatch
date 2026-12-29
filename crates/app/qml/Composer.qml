@@ -59,6 +59,13 @@ QQC2.ToolBar {
             input.cursorPosition = input.length;
             saveSoon.stop();
         }
+        function onCompose(text, files) {
+            if (text) {
+                input.text = input.text.trim() ? input.text + "\n" + text : text;
+                input.cursorPosition = input.length;
+            }
+            root.addFiles(files);
+        }
     }
 
     Timer {
@@ -93,6 +100,32 @@ QQC2.ToolBar {
                     closable: true
                     onRemoved: root.files.splice(index, 1)
                 }
+            }
+        }
+
+        RowLayout {
+            visible: Backend.chooseService
+            spacing: Kirigami.Units.largeSpacing
+            QQC2.Label {
+                Layout.leftMargin: Kirigami.Units.largeSpacing
+                text: "Start with:"
+            }
+            QQC2.RadioButton {
+                text: "iMessage"
+                checked: !Backend.sms
+                onToggled: Backend.sms = false
+            }
+            QQC2.RadioButton {
+                text: "Text message"
+                checked: Backend.sms
+                onToggled: Backend.sms = true
+            }
+            QQC2.Label {
+                Layout.fillWidth: true
+                text: "Choose “Text message” for people without an Apple device."
+                font: Kirigami.Theme.smallFont
+                opacity: 0.7
+                elide: Text.ElideRight
             }
         }
 

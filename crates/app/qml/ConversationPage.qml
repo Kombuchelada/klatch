@@ -20,12 +20,167 @@ Kirigami.ScrollablePage {
         composer.save();
     }
 
-    footer: Composer {
-        id: composer
-        visible: Backend.chat.length > 0
-        onSent: {
-            list.follow = true;
-            list.positionViewAtBeginning();
+    signal forwarding(list<string> messages)
+
+    /// While choosing several messages, clicking one selects it.
+    property bool selecting: false
+    property list<string> selected
+
+    function toggle(guid) {
+        selected = selected.includes(guid) ? selected.filter(g => g !== guid) : [...selected, guid];
+    }
+    function stopSelecting() {
+        selecting = false;
+        selected = [];
+    }
+    function copy(text) {
+        clipboard.text = text;
+        clipboard.selectAll();
+        clipboard.copy();
+        clipboard.clear();
+    }
+    function remove(guids) {
+        Backend.hide(guids, true);
+        applicationWindow().showPassiveNotification("Deleted here. Your Apple devices still have " + (guids.length === 1 ? "it." : "them."), "long", "Undo", () => Backend.hide(guids, false));
+    }
+    function showMenu(delegate, link) {
+        menu.message = delegate.guid;
+        menu.text = delegate.selectedText || delegate.body;
+        menu.partial = delegate.selectedText.length > 0;
+        menu.link = link;
+        menu.bookmarked = delegate.bookmarked;
+        menu.sent = delegate.selectable;
+        menu.canDiscard = delegate.canDiscard;
+        menu.popup();
+    }
+
+    Connections {
+        target: Backend
+        function onChatChanged() {
+            page.stopSelecting();
+        }
+    }
+
+    // QML can only reach the clipboard through a text field.
+    TextEdit {
+        id: clipboard
+        parent: page
+        visible: false
+        textFormat: TextEdit.PlainText
+    }
+
+    QQC2.Menu {
+        id: menu
+
+        property string message
+        property string text
+        property bool partial
+        property string link
+        property bool bookmarked
+        /// Not still on its way or stuck here.
+        property bool sent
+        property bool canDiscard
+
+        component Entry: QQC2.MenuItem {
+            // Hidden entries would leave a gap otherwise.
+            height: visible ? implicitHeight : 0
+        }
+
+        Entry {
+            text: menu.partial ? "Copy Selected Text" : "Copy"
+            icon.name: "edit-copy-symbolic"
+            enabled: menu.text.length > 0
+            onTriggered: page.copy(menu.text)
+        }
+        Entry {
+            text: "Copy Link"
+            icon.name: "edit-link-symbolic"
+            visible: menu.link.length > 0
+            onTriggered: page.copy(menu.link)
+        }
+        Entry {
+            text: "Forward…"
+            icon.name: "mail-forward-symbolic"
+            visible: menu.sent
+            onTriggered: page.forwarding([menu.message])
+        }
+        Entry {
+            text: menu.bookmarked ? "Remove Bookmark" : "Add Bookmark"
+            icon.name: menu.bookmarked ? "bookmark-remove-symbolic" : "bookmark-new-symbolic"
+            visible: menu.sent
+            onTriggered: Backend.bookmark([menu.message], !menu.bookmarked)
+        }
+        QQC2.MenuSeparator {
+            visible: menu.sent
+            height: visible ? implicitHeight : 0
+        }
+        Entry {
+            text: "Select Multiple"
+            icon.name: "checkbox-symbolic"
+            visible: menu.sent
+            onTriggered: {
+                page.selected = [menu.message];
+                page.selecting = true;
+            }
+        }
+        Entry {
+            text: "Message Info"
+            icon.name: "documentinfo-symbolic"
+            visible: menu.sent
+            onTriggered: Backend.askInfo(menu.message)
+        }
+        QQC2.MenuSeparator {
+            visible: menu.sent || menu.canDiscard
+            height: visible ? implicitHeight : 0
+        }
+        Entry {
+            text: "Delete"
+            icon.name: "edit-delete-symbolic"
+            visible: menu.sent || menu.canDiscard
+            onTriggered: menu.sent ? page.remove([menu.message]) : Backend.discard(menu.message)
+        }
+    }
+
+    Shortcut {
+        enabled: page.selecting
+        sequences: [StandardKey.Cancel]
+        onActivated: page.stopSelecting()
+    }
+    Shortcut {
+        enabled: page.selecting && page.selected.length > 0
+        sequences: [StandardKey.Copy]
+        onActivated: selectionBar.copy()
+    }
+
+    footer: Column {
+        Composer {
+            id: composer
+            width: parent.width
+            visible: Backend.chat.length > 0 && !page.selecting
+            onSent: {
+                list.follow = true;
+                list.positionViewAtBeginning();
+            }
+        }
+        SelectionBar {
+            id: selectionBar
+            width: parent.width
+            visible: page.selecting
+            count: page.selected.length
+            onCopy: {
+                page.copy(messages.textOf(page.selected));
+                page.stopSelecting();
+            }
+            onForward: page.forwarding(page.selected)
+            onBookmark: {
+                Backend.bookmark(page.selected, true);
+                page.stopSelecting();
+            }
+            onRemove: {
+                page.remove(page.selected);
+                page.stopSelecting();
+            }
+            onCancel: page.stopSelecting()
         }
     }
 
@@ -98,15 +253,18 @@ Kirigami.ScrollablePage {
         }
 
         // Stay on the newest message while things load or arrive, unless scrolled away from it.
-        // A position change without a height change is the user scrolling.
+        // A position change while no height changes is the user scrolling.
         property bool follow: true
-        property real lastHeight: 0
+        property real lastHeights: 0
         onContentHeightChanged: if (follow)
             Qt.callLater(list.positionViewAtBeginning)
+        onHeightChanged: if (follow)
+            Qt.callLater(list.positionViewAtBeginning)
         onContentYChanged: {
-            if (contentHeight === lastHeight)
+            const heights = contentHeight + height;
+            if (heights === lastHeights)
                 follow = atYEnd;
-            lastHeight = contentHeight;
+            lastHeights = heights;
         }
 
         // Asked for well before the top, so scrolling back rarely has to wait.
@@ -119,6 +277,11 @@ Kirigami.ScrollablePage {
 
         delegate: MessageDelegate {
             width: ListView.view.width
+            selecting: page.selecting
+            selected: page.selected.includes(guid)
+            keepSelection: menu.visible
+            onToggled: page.toggle(guid)
+            onMenuRequested: link => page.showMenu(this, link)
         }
 
         Kirigami.PlaceholderMessage {
@@ -127,6 +290,14 @@ Kirigami.ScrollablePage {
             visible: Backend.chat.length === 0
             icon.name: "dialog-messages"
             text: "Choose a chat"
+        }
+
+        Kirigami.PlaceholderMessage {
+            anchors.centerIn: parent
+            width: parent.width - Kirigami.Units.gridUnit * 4
+            visible: Backend.chat.length > 0 && !Backend.loading && list.count === 0
+            icon.name: "dialog-messages"
+            text: "No messages yet"
         }
 
         QQC2.BusyIndicator {

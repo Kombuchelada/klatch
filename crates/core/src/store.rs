@@ -15,7 +15,7 @@ use crate::api::{ApiAttachment, ApiChat, ApiMessage};
 
 /// Changes since the first schema, applied in order. The database's `user_version` says how many
 /// it already has.
-const UPGRADES: [&str; 3] = [
+const UPGRADES: [&str; 4] = [
     // Messages could be stored without their sender. They are only a copy, so the next sync
     // fetches them again; chats stay because they hold what has been read here.
     "DELETE FROM messages; DELETE FROM meta WHERE key IN ('cursor', 'full_refresh');",
@@ -45,6 +45,13 @@ const UPGRADES: [&str; 3] = [
         INSERT INTO search (rowid, text) VALUES (new.rowid, new.text);
      END;
      INSERT INTO search (search) VALUES ('rebuild');",
+    // Bookmarks and deleted messages are by id, because messages are only a copy and may be fetched
+    // again. The refresh fills in the contacts' full addresses.
+    "CREATE TABLE bookmarks (guid TEXT PRIMARY KEY) STRICT;
+     CREATE TABLE hidden (guid TEXT PRIMARY KEY) STRICT;
+     ALTER TABLE contacts ADD COLUMN full_address TEXT NOT NULL DEFAULT '';
+     ALTER TABLE outbox ADD COLUMN sms INTEGER NOT NULL DEFAULT 0;
+     DELETE FROM meta WHERE key = 'full_refresh';",
 ];
 
 const SCHEMA: &str = "
@@ -97,6 +104,7 @@ pub struct StoredMessage {
     pub reaction: String,
     /// The message this one replies to.
     pub thread: String,
+    pub bookmarked: bool,
     /// Set while this is only a message from the outbox.
     pub sending: Option<Sending>,
 }
@@ -121,6 +129,8 @@ pub struct Outgoing {
     /// A file to send instead of text, or empty.
     pub file: String,
     pub state: Sending,
+    /// Start the chat with a text message instead of an iMessage.
+    pub sms: bool,
 }
 
 /// The same split as in Messages: strangers and spam are kept out of the main list.
@@ -152,6 +162,8 @@ pub struct StoredChat {
 pub struct Contact {
     pub name: String,
     pub avatar: String,
+    /// The address as [`full_address`] writes it, or empty if it isn't complete.
+    pub address: String,
 }
 
 /// A message found by searching.
@@ -186,6 +198,37 @@ pub fn address_key(address: &str) -> String {
     digits[digits.len().saturating_sub(10)..].to_owned()
 }
 
+/// An address the way Messages writes it, or nothing when it isn't certain whom it would reach.
+/// Without a country code only North American numbers are understood.
+pub fn full_address(text: &str) -> Option<String> {
+    let text = text.trim();
+    if let Some((user, host)) = text.split_once('@') {
+        let plain = |s: &str| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c))
+        };
+        return (plain(user) && plain(host) && host.trim_matches('.').contains('.'))
+            .then(|| text.to_lowercase());
+    }
+    // Letters mean an extension or a spelled-out number, and (0) is only dialled at home.
+    if text.contains(char::is_alphabetic) || text.contains("(0)") {
+        return None;
+    }
+    let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+    let international = text
+        .find(|c: char| c == '+' || c.is_ascii_digit())
+        .is_some_and(|i| text[i..].starts_with('+'));
+    let american = |n: &str| n.len() == 10 && !n.starts_with(['0', '1']);
+    match digits.strip_prefix('1') {
+        Some(n) => american(n).then(|| format!("+{digits}")),
+        None if international => (8..=15)
+            .contains(&digits.len())
+            .then(|| format!("+{digits}")),
+        None => american(&digits).then(|| format!("+1{digits}")),
+    }
+}
+
 /// Reactions point at `p:0/<guid>` or `bp:<guid>`; the part number isn't used yet.
 fn bare_guid(target: &str) -> &str {
     target
@@ -200,7 +243,8 @@ fn json(list: &impl serde::Serialize) -> String {
 const MESSAGE_COLUMNS: &str =
     "messages.guid, date, from_me, sender, other_handle, text, attachments, error,
     date_read, date_delivered, date_edited, date_retracted, item_type, group_action, group_title,
-    balloon, target, reaction, thread";
+    balloon, target, reaction, thread,
+    EXISTS (SELECT 1 FROM bookmarks b WHERE b.guid = messages.guid)";
 
 fn read_message(r: &Row) -> Result<StoredMessage> {
     Ok(StoredMessage {
@@ -223,6 +267,7 @@ fn read_message(r: &Row) -> Result<StoredMessage> {
         target: r.get(16)?,
         reaction: r.get(17)?,
         thread: r.get(18)?,
+        bookmarked: r.get(19)?,
         sending: None,
     })
 }
@@ -264,7 +309,8 @@ impl Store {
     pub fn clear(&self) -> Result<()> {
         self.db.execute_batch(
             "DELETE FROM meta; DELETE FROM chats; DELETE FROM participants; DELETE FROM handles;
-             DELETE FROM contacts; DELETE FROM messages; DELETE FROM outbox;",
+             DELETE FROM contacts; DELETE FROM messages; DELETE FROM outbox;
+             DELETE FROM bookmarks; DELETE FROM hidden;",
         )
     }
 
@@ -320,8 +366,8 @@ impl Store {
         tx.execute("DELETE FROM contacts", [])?;
         for (address, c) in contacts {
             tx.execute(
-                "INSERT INTO contacts VALUES (?, ?, ?)",
-                params![address, c.name, c.avatar],
+                "INSERT INTO contacts VALUES (?, ?, ?, ?)",
+                params![address, c.name, c.avatar, c.address],
             )?;
         }
         tx.commit()
@@ -330,13 +376,14 @@ impl Store {
     pub fn contacts(&self) -> Result<HashMap<String, Contact>> {
         let mut q = self
             .db
-            .prepare("SELECT address, name, avatar FROM contacts")?;
+            .prepare("SELECT address, name, avatar, full_address FROM contacts")?;
         q.query_map([], |r| {
             Ok((
                 r.get(0)?,
                 Contact {
                     name: r.get(1)?,
                     avatar: r.get(2)?,
+                    address: r.get(3)?,
                 },
             ))
         })?
@@ -514,11 +561,76 @@ impl Store {
     }
 
     pub fn set_draft(&self, chat: &str, draft: &str) -> Result<()> {
-        self.db.execute(
+        let stored = self.db.execute(
             "UPDATE chats SET draft = ? WHERE guid = ?",
             params![draft, chat],
         )?;
+        if stored == 0 {
+            // A chat that doesn't exist until something is sent.
+            self.set_meta(&format!("draft {chat}"), draft)?;
+        }
         Ok(())
+    }
+
+    /// The draft for a chat that doesn't exist yet.
+    pub fn early_draft(&self, chat: &str) -> Result<String> {
+        Ok(self.meta(&format!("draft {chat}"))?.unwrap_or_default())
+    }
+
+    /// Local only, like everything about bookmarks and deleting.
+    pub fn set_bookmarked(&self, messages: &[String], on: bool) -> Result<()> {
+        self.db.execute(
+            if on {
+                "INSERT OR IGNORE INTO bookmarks SELECT value FROM json_each(?)"
+            } else {
+                "DELETE FROM bookmarks WHERE guid IN (SELECT value FROM json_each(?))"
+            },
+            [json(&messages)],
+        )?;
+        Ok(())
+    }
+
+    /// Hidden messages stay stored, so that the copy has no gaps and hiding can be undone.
+    pub fn set_hidden(&self, messages: &[String], hidden: bool) -> Result<()> {
+        self.db.execute(
+            if hidden {
+                "INSERT OR IGNORE INTO hidden SELECT value FROM json_each(?)"
+            } else {
+                "DELETE FROM hidden WHERE guid IN (SELECT value FROM json_each(?))"
+            },
+            [json(&messages)],
+        )?;
+        Ok(())
+    }
+
+    /// Bookmarked messages with their chats, newest first.
+    pub fn bookmarks(&self) -> Result<Vec<(String, StoredMessage)>> {
+        let mut q = self.db.prepare_cached(&format!(
+            "SELECT {MESSAGE_COLUMNS}, messages.chat FROM bookmarks
+             JOIN messages ON messages.guid = bookmarks.guid
+             WHERE messages.guid NOT IN (SELECT guid FROM hidden) ORDER BY date DESC"
+        ))?;
+        q.query_map([], |r| Ok((r.get(20)?, read_message(r)?)))?
+            .collect()
+    }
+
+    /// Whether any message in a chat got through, in either direction.
+    pub fn is_established(&self, chat: &str) -> Result<bool> {
+        self.db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM messages WHERE chat = ? AND error = 0 AND item_type = 0)",
+            [chat],
+            |r| r.get(0),
+        )
+    }
+
+    /// What this Mac puts before the address in the id of a one-to-one chat.
+    pub fn chat_prefix(&self) -> Result<&'static str> {
+        let any: bool = self.db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM chats WHERE guid LIKE 'any;%')",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(if any { "any;-;" } else { "iMessage;-;" })
     }
 
     /// Adds to the outbox, or records how sending something in it went.
@@ -529,9 +641,18 @@ impl Store {
             Sending::Unconfirmed(e) => (2, e.as_str()),
         };
         self.db.execute(
-            "INSERT INTO outbox VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "INSERT INTO outbox VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT (temp_guid) DO UPDATE SET date = ?3, state = ?6, error = ?7",
-            params![o.temp_guid, o.chat, o.date, o.text, o.file, state, error],
+            params![
+                o.temp_guid,
+                o.chat,
+                o.date,
+                o.text,
+                o.file,
+                state,
+                error,
+                o.sms
+            ],
         )?;
         Ok(())
     }
@@ -564,7 +685,7 @@ impl Store {
     /// What is waiting or stuck for a chat, in the order it was written.
     pub fn outbox(&self, chat: &str) -> Result<Vec<Outgoing>> {
         let mut q = self.db.prepare_cached(
-            "SELECT temp_guid, chat, date, text, file, state, error FROM outbox
+            "SELECT temp_guid, chat, date, text, file, state, error, sms FROM outbox
              WHERE chat = ? ORDER BY rowid",
         )?;
         q.query_map([chat], |r| {
@@ -579,6 +700,7 @@ impl Store {
                     1 => Sending::Failed(r.get(6)?),
                     _ => Sending::Unconfirmed(r.get(6)?),
                 },
+                sms: r.get(7)?,
             })
         })?
         .collect()
@@ -613,6 +735,7 @@ impl Store {
     pub fn messages(&self, chat: &str, limit: usize) -> Result<Vec<StoredMessage>> {
         let mut q = self.db.prepare_cached(&format!(
             "SELECT {MESSAGE_COLUMNS} FROM messages WHERE chat = ?
+                AND guid NOT IN (SELECT guid FROM hidden)
              ORDER BY date DESC, server_rowid DESC LIMIT ?"
         ))?;
         q.query_map(params![chat, limit as i64], read_message)?
@@ -624,6 +747,16 @@ impl Store {
             "SELECT {MESSAGE_COLUMNS} FROM messages WHERE guid = ?"
         ))?;
         q.query_row([guid], read_message).optional()
+    }
+
+    /// Like [`Self::message`], unless it was deleted here.
+    pub fn visible_message(&self, guid: &str) -> Result<Option<StoredMessage>> {
+        let hidden: bool = self.db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM hidden WHERE guid = ?)",
+            [guid],
+            |r| r.get(0),
+        )?;
+        if hidden { Ok(None) } else { self.message(guid) }
     }
 
     /// The newest messages containing words that start with each word of `text`.
@@ -642,7 +775,7 @@ impl Store {
             "WITH newest AS MATERIALIZED (
                 SELECT m.rowid AS id FROM search JOIN messages m ON m.rowid = search.rowid
                 WHERE search MATCH ?1 AND m.item_type = 0 AND m.reaction = ''
-                    AND m.date_retracted IS NULL
+                    AND m.date_retracted IS NULL AND m.guid NOT IN (SELECT guid FROM hidden)
                 ORDER BY m.date DESC LIMIT ?2)
              SELECT m.guid, m.chat, m.date, m.from_me, m.sender,
                 snippet(search, 0, char(2), char(3), '…', 12)
@@ -689,29 +822,39 @@ impl Store {
                 (SELECT count(*) FROM messages u WHERE u.chat = chats.guid AND u.date > last_read
                     AND u.from_me = 0 AND u.date_read IS NULL AND u.item_type = 0 AND u.reaction = ''),
                 filtered, spam, muted, draft,
-                EXISTS (SELECT 1 FROM outbox o WHERE o.chat = chats.guid AND o.state != 0)
+                EXISTS (SELECT 1 FROM outbox o WHERE o.chat = chats.guid AND o.state != 0),
+                messages.guid IN (SELECT guid FROM hidden)
              FROM chats JOIN messages ON messages.guid = (
                 SELECT guid FROM messages l WHERE l.chat = chats.guid
-                ORDER BY l.item_type = 0 AND l.reaction = '' DESC, l.date DESC, l.server_rowid DESC LIMIT 1)
+                ORDER BY l.guid IN (SELECT guid FROM hidden),
+                    l.item_type = 0 AND l.reaction = '' DESC, l.date DESC, l.server_rowid DESC LIMIT 1)
              WHERE archived = 0 ORDER BY messages.date DESC"
         ))?;
         q.query_map([], |r| {
-            let guid: String = r.get(19)?;
+            let guid: String = r.get(20)?;
+            let mut last = read_message(r)?;
+            if r.get(29)? {
+                // Everything in it was deleted here. It keeps its place, but shows nothing.
+                last = StoredMessage {
+                    date: last.date,
+                    ..Default::default()
+                };
+            }
             Ok(StoredChat {
                 participants: people.remove(&guid).unwrap_or_default(),
                 guid,
-                name: r.get(20)?,
-                is_group: r.get(21)?,
-                last: Some(read_message(r)?),
-                unread: r.get(22)?,
-                category: match (r.get(23)?, r.get(24)?) {
+                name: r.get(21)?,
+                is_group: r.get(22)?,
+                last: Some(last),
+                unread: r.get(23)?,
+                category: match (r.get(24)?, r.get(25)?) {
                     (_, true) => Category::Spam,
                     (true, false) => Category::Unknown,
                     (false, false) => Category::Known,
                 },
-                muted: r.get(25)?,
-                draft: r.get(26)?,
-                unsent: r.get(27)?,
+                muted: r.get(26)?,
+                draft: r.get(27)?,
+                unsent: r.get(28)?,
             })
         })?
         .collect()
@@ -731,6 +874,25 @@ mod tests {
             date_edited: edited,
             attachments: Some(vec![ApiAttachment::default(); attachments]),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_address_is_only_completed_when_it_is_certain() {
+        for (written, full) in [
+            ("(212) 555-0177", Some("+12125550177")),
+            ("1 212 555 0177", Some("+12125550177")),
+            ("+44 20 7946 0958", Some("+442079460958")),
+            ("+1 212 555 017", None),
+            ("020 7946 0958", None),
+            ("+44 (0)20 7946 0958", None),
+            ("555-0177", None),
+            ("212 555 0177 ext 4", None),
+            ("Ana@Example.com ", Some("ana@example.com")),
+            ("ana;any;-;+1@example.com", None),
+            ("ana@", None),
+        ] {
+            assert_eq!(full_address(written).as_deref(), full, "{written}");
         }
     }
 

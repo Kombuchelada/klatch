@@ -370,11 +370,20 @@ async fn deliver(s: &Server, sent: Sent, text: &str, attachments: Value) -> Resp
         if sent.temp_guid.is_empty() || data.sent.iter().any(|o| o.temp_guid == sent.temp_guid) {
             return refuse("Message is already queued to be sent!");
         }
-        if !data.chats.iter().any(|c| c["guid"] == sent.chat.as_str()) {
-            return refuse("Chat does not exist!");
-        }
         data.sent.push(sent.clone());
         (data.sending, data.sent.len())
+    };
+    // Like Messages since macOS 26: whatever the service, one-to-one chats are "any". Writing to
+    // an address without a chat creates it.
+    let chat = match sent.chat.split_once(";-;") {
+        Some((_, address)) => {
+            let chat = format!("any;-;{address}");
+            if !s.lock().chats.iter().any(|c| c["guid"] == chat.as_str()) {
+                s.add_chat(&chat, "", &[address]);
+            }
+            chat
+        }
+        None => sent.chat.clone(),
     };
     // Messages takes a moment, which is when a second one could overtake.
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -394,8 +403,14 @@ async fn deliver(s: &Server, sent: Sent, text: &str, attachments: Value) -> Resp
         .map_or(0, |d| d.as_millis() as i64);
     let error = if sending == Sending::Rejected { 22 } else { 0 };
     let extra = json!({"attachments": attachments, "error": error});
-    let mut message = s.add_message(&sent.chat, &format!("sent-{n}"), None, now, text, extra);
+    let mut message = s.add_message(&chat, &format!("sent-{n}"), None, now, text, extra);
     let mut event = message.clone();
+    if chat != sent.chat {
+        // The server looks for the message under the id it was given, and gives up in the end.
+        s.emit("new-message", event);
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        return failed(Value::Null);
+    }
     event["tempGuid"] = json!(sent.temp_guid);
     if sending == Sending::Rejected {
         s.emit("message-send-error", event);

@@ -79,6 +79,9 @@ async fn main() {
         ("Ana Ribeiro", ana),
         ("Ben Okafor", ben),
         ("Cleo Martin", cleo),
+        // Nobody has written to these two yet.
+        ("Luca Moretti", "+39 02 1234 5678"),
+        ("Maya Stein", "(212) 555-0188"),
     ] {
         s.add_contact(name, phone);
     }
