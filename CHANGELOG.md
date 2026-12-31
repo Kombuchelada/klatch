@@ -5,6 +5,10 @@
 - Settings, in the menu above the list of chats: light or dark colors whatever the desktop has, whether closing the window quits or leaves Klatch in the tray, and starting when you log in. "Allow Applets" has moved there.
 - Outside Plasma, Klatch follows the desktop's dark mode, and its icons stay visible in it.
 
+## [0.1.5] - 2026-12-31
+
+- The app store description says that Klatch is independent of KDE, and the package description no longer calls it "a native KDE client", which could be read as official. The app itself is unchanged.
+
 ## [0.1.4] - 2026-12-29
 
 - Applets for any desktop, and scripts, can list recent chats, open them and reply over D-Bus. It's off until you turn on "Allow Applets" in the new menu above the list of chats. [How to write one](https://github.com/Kombuchelada/klatch/blob/main/docs/applets.md).
