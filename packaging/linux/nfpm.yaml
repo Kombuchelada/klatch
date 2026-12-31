@@ -14,8 +14,8 @@ homepage: https://kombuchelada.github.io/klatch/
 license: MIT
 description: |
   iMessage on Plasma, through your own BlueBubbles server
-  A native KDE client for the messages on your Mac. It needs a Mac that runs
-  BlueBubbles Server, and connects to nothing else.
+  A native client for KDE Plasma, for the messages on your Mac. It needs a Mac
+  that runs BlueBubbles Server, and connects to nothing else.
 
 # The modes are spelled out: a checkout's files can be group-writable.
 contents:
