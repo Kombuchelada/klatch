@@ -17,7 +17,7 @@
       <li>Keep unknown senders and spam in lists of their own</li>
       <li>Select, copy, forward and bookmark messages</li>
     </ul>
-    <p>It needs a Mac that runs BlueBubbles Server. Klatch is an independent project, not affiliated with BlueBubbles or Apple.</p>
+    <p>It needs a Mac that runs BlueBubbles Server. Klatch is an independent project, not affiliated with, endorsed by or supported by BlueBubbles, KDE or Apple.</p>
   </description>
   <launchable type="desktop-id">io.github.kombuchelada.klatch.desktop</launchable>
   <provides>
