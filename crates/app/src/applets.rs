@@ -59,7 +59,7 @@ impl Applets {
 
     fn chats(&self) -> fdo::Result<Vec<ChatRow>> {
         self.0.borrow().chats.clone().ok_or_else(|| {
-            fdo::Error::AccessDenied("Turn on “Allow Applets” in Klatch's menu first.".into())
+            fdo::Error::AccessDenied("Turn on “Allow Applets” in Klatch's settings first.".into())
         })
     }
 

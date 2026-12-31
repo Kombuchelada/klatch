@@ -37,6 +37,7 @@ use crate::{
     attachments::{self, Files},
     codes,
     config::{self, Config, Paths},
+    login,
     rows::{self, ChatRow, Contacts, Lookups, MessageRow, Notification},
     socket::Socket,
     store::{
@@ -149,6 +150,9 @@ pub enum Command {
     Active(bool),
     /// Let applets and scripts list chats and answer, or stop that.
     AllowApplets(bool),
+    QuitOnClose(bool),
+    /// Start along with the desktop, or stop that.
+    StartAtLogin(bool),
     /// From an applet, for a chat that is in [`UiEvent::Applets`]. Anything else is ignored.
     Applet {
         chat: String,
@@ -238,6 +242,14 @@ pub struct Conversation {
     pub typing: bool,
 }
 
+/// What the user chose, other than [`UiEvent::Applets`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Settings {
+    /// Closing the window quits, instead of leaving the app in the tray.
+    pub quit_on_close: bool,
+    pub start_at_login: bool,
+}
+
 #[derive(Debug, Clone)]
 pub enum UiEvent {
     Status(Status),
@@ -245,6 +257,7 @@ pub enum UiEvent {
     PrivateApi(PrivateApi),
     /// The chats applets may know about, most recent first, or nothing while they aren't allowed.
     Applets(Option<Vec<ChatRow>>),
+    Settings(Settings),
     Chats(Vec<ChatRow>),
     Counts(Counts),
     /// Why searching may not find everything yet, or nothing once it does.
@@ -301,6 +314,11 @@ enum Msg {
         result: Result<Value, ApiError>,
     },
     PrivateApi(PrivateApi),
+    /// The desktop's answer to whether the app starts along with it, and what was asked.
+    StartsAtLogin {
+        asked: bool,
+        result: Result<bool>,
+    },
     /// Nothing more was heard since the typing with this number.
     TypingOver(String, u64),
     File {
@@ -540,6 +558,21 @@ impl Engine {
                     format!("Couldn't read the saved password: {e}"),
                 );
             }
+            Msg::StartsAtLogin { asked, result } => {
+                match result {
+                    Ok(on) => {
+                        self.change_config(|c| c.start_at_login = on);
+                        if asked && !on {
+                            let why = "Your desktop didn't allow Klatch to start at login.";
+                            (self.ui)(UiEvent::Notice(why.into()));
+                        }
+                    }
+                    Err(e) => {
+                        (self.ui)(UiEvent::Notice(format!("This wasn't changed: {e}")));
+                    }
+                }
+                self.show_settings();
+            }
             Msg::Link(generation, link) if generation == self.generation => self.link(link)?,
             Msg::Sync(generation, sync) if generation == self.generation => self.synced(sync)?,
             Msg::Link(..) | Msg::Sync(..) => {}
@@ -605,6 +638,7 @@ impl Engine {
                 let config = Config::load(&self.paths);
                 self.server = config.server;
                 self.allow_applets = config.applets;
+                self.show_settings();
                 self.show_search_limit()?;
                 self.show_chats()?;
                 if self.server.is_empty() {
@@ -779,14 +813,26 @@ impl Engine {
             Command::AllowApplets(on) => {
                 self.allow_applets = on;
                 self.show_chats()?;
-                let saved = Config {
-                    applets: on,
-                    ..Config::load(&self.paths)
+                self.change_config(|c| c.applets = on);
+            }
+            Command::QuitOnClose(on) => {
+                self.change_config(|c| c.quit_on_close = on);
+                self.show_settings();
+            }
+            Command::StartAtLogin(on) if ashpd::is_sandboxed() => {
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    _ = tx.send(Msg::StartsAtLogin {
+                        asked: on,
+                        result: login::ask(on).await,
+                    });
+                });
+            }
+            Command::StartAtLogin(on) => {
+                if let Err(e) = login::set(&self.paths.autostart, on) {
+                    (self.ui)(UiEvent::Notice(format!("This wasn't changed: {e}")));
                 }
-                .save(&self.paths);
-                if let Err(e) = saved {
-                    (self.ui)(UiEvent::Notice(format!("This wasn't saved: {e}")));
-                }
+                self.show_settings();
             }
             Command::Applet { chat, ask } => {
                 if !self.shared.iter().flatten().any(|c| c.guid == chat) {
@@ -817,6 +863,26 @@ impl Engine {
             }
         }
         Ok(())
+    }
+
+    fn change_config(&self, change: impl FnOnce(&mut Config)) {
+        let mut config = Config::load(&self.paths);
+        change(&mut config);
+        if let Err(e) = config.save(&self.paths) {
+            (self.ui)(UiEvent::Notice(format!("This wasn't saved: {e}")));
+        }
+    }
+
+    fn show_settings(&self) {
+        let config = Config::load(&self.paths);
+        (self.ui)(UiEvent::Settings(Settings {
+            quit_on_close: config.quit_on_close,
+            start_at_login: if ashpd::is_sandboxed() {
+                config.start_at_login
+            } else {
+                login::starts(&self.paths.autostart)
+            },
+        }));
     }
 
     fn open_chat(&mut self, guid: String, limit: usize) -> Result<()> {
@@ -1022,11 +1088,7 @@ impl Engine {
         }
         self.store.set_meta("server", &self.server)?;
         if std::mem::take(&mut self.remember) {
-            Config {
-                server: self.server.clone(),
-                applets: self.allow_applets,
-            }
-            .save(&self.paths)?;
+            self.change_config(|c| c.server.clone_from(&self.server));
             let (server, password) = (self.server.clone(), api.password().to_owned());
             tokio::spawn(async move {
                 if let Err(e) = config::save_password(&server, &password).await {

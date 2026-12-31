@@ -121,6 +121,7 @@ fn run(server: &str, password: &str, addresses: &[String], dir: &std::path::Path
         config: dir.join("config.toml"),
         database: dir.join("messages.db"),
         cache: dir.to_owned(),
+        autostart: dir.join("autostart.desktop"),
     };
     let mut app = App {
         engine: spawn(paths, move |e| _ = tx.send(e)),

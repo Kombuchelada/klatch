@@ -54,8 +54,8 @@ async fn show_other() -> zbus::Result<()> {
 }
 
 /// Claims the app's place on the desktop, tray icon included. False means another copy is
-/// running and has been told to show itself.
-pub fn claim() -> bool {
+/// running and has been told to show itself, unless this one was to stay in the `background`.
+pub fn claim(background: bool) -> bool {
     // The demo runs next to the real app, and leaves its name and tray icon alone.
     let demo = std::env::var_os("KLATCH_DEMO").is_some();
     let (tx, rx) = mpsc::channel();
@@ -87,7 +87,7 @@ pub fn claim() -> bool {
                 }
                 Err(_) if demo => _ = tx.send(true),
                 Err(zbus::Error::NameTaken) => {
-                    if let Err(e) = show_other().await {
+                    if !background && let Err(e) = show_other().await {
                         eprintln!("Klatch is already running, but doesn't respond: {e}");
                     }
                     _ = tx.send(false);

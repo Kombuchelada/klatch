@@ -19,20 +19,38 @@ Kirigami.ApplicationWindow {
     pageStack.columnView.columnResizeMode: pageStack.wideMode ? Kirigami.ColumnView.DynamicColumns : Kirigami.ColumnView.SingleColumn
 
     property bool quitting: false
+    /// Started along with the desktop, and not shown since.
+    property bool waiting: Qt.application.arguments.includes("--background")
+    visible: !waiting
+    onVisibleChanged: if (visible)
+        waiting = false
+
+    // Without a tray to be in, the app would be running unseen. During login the tray can take a
+    // moment to be there.
+    Timer {
+        interval: 10000
+        running: root.waiting
+        onTriggered: if (!Backend.hasTray)
+            root.show()
+    }
 
     onActiveChanged: Backend.setActive(active)
-    // Notifications need the app running, so closing the window leaves it in the tray.
+    // Notifications need the app running, so closing the window leaves it in the tray, unless the
+    // user prefers otherwise.
     onClosing: close => {
         // Quitting closes the window too, and refusing that would cancel it.
         if (quitting)
             return;
         close.accepted = false;
-        if (Backend.hasTray) {
-            conversation.saveDraft();
-            root.hide();
-        } else {
+        if (Backend.hasTray && !Backend.quitOnClose)
+            root.putAway();
+        else
             root.quit();
-        }
+    }
+
+    function putAway() {
+        conversation.saveDraft();
+        root.hide();
     }
 
     function bringUp(token) {
@@ -56,6 +74,12 @@ Kirigami.ApplicationWindow {
         recipients.messages = messages;
         recipients.open();
     }
+    property var openSettings: null
+    function showSettings() {
+        // Null again once the dialog is closed.
+        openSettings = openSettings ?? settings.createObject(root);
+        openSettings.open();
+    }
     function quit() {
         conversation.saveDraft();
         quitting = true;
@@ -78,12 +102,15 @@ Kirigami.ApplicationWindow {
     Component.onCompleted: {
         pageStack.currentIndex = 0;
         Backend.start();
+        if (waiting)
+            Backend.setActive(false);
     }
 
     ChatListPage {
         id: chatList
         onChosen: (guid, message) => root.openChat(guid, message)
         onNewMessage: root.askRecipient([])
+        onSettingsRequested: root.showSettings()
         onQuitRequested: root.quit()
     }
 
@@ -132,6 +159,11 @@ Kirigami.ApplicationWindow {
         MessageInfoDialog {}
     }
 
+    Component {
+        id: settings
+        SettingsDialog {}
+    }
+
     SignInDialog {
         id: signIn
     }
@@ -139,9 +171,12 @@ Kirigami.ApplicationWindow {
     Connections {
         target: Backend
         function onPhaseChanged() {
-            if (Backend.phase === "signin")
+            if (Backend.phase === "signin") {
                 signIn.open();
-            else if (Backend.phase === "syncing" || Backend.phase === "online")
+                // Nothing would arrive until the user does something.
+                if (root.waiting)
+                    root.show();
+            } else if (Backend.phase === "syncing" || Backend.phase === "online")
                 signIn.close();
         }
         function onRaise(token) {
@@ -149,7 +184,7 @@ Kirigami.ApplicationWindow {
         }
         function onToggle(token) {
             if (root.active)
-                root.close();
+                root.putAway();
             else
                 root.bringUp(token);
         }
@@ -177,6 +212,10 @@ Kirigami.ApplicationWindow {
     Shortcut {
         sequences: [StandardKey.Close]
         onActivated: root.close()
+    }
+    Shortcut {
+        sequences: [StandardKey.Preferences, "Ctrl+,"]
+        onActivated: root.showSettings()
     }
     Shortcut {
         sequences: [StandardKey.Quit]

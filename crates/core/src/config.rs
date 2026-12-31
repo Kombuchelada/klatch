@@ -3,7 +3,7 @@
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
 
 use anyhow::{Context, Result};
-use directories::ProjectDirs;
+use directories::{BaseDirs, ProjectDirs};
 use serde::{Deserialize, Serialize};
 
 const APP: &str = "klatch";
@@ -13,6 +13,8 @@ pub struct Paths {
     pub config: PathBuf,
     pub database: PathBuf,
     pub cache: PathBuf,
+    /// What makes the desktop start the app, if it exists.
+    pub autostart: PathBuf,
 }
 
 impl Paths {
@@ -27,6 +29,10 @@ impl Paths {
             config: dirs.config_dir().join("config.toml"),
             database: dirs.data_dir().join("messages.db"),
             cache: dirs.cache_dir().to_owned(),
+            autostart: BaseDirs::new()
+                .context("no home directory")?
+                .config_dir()
+                .join("autostart/io.github.kombuchelada.klatch.desktop"),
         })
     }
 }
@@ -38,6 +44,12 @@ pub struct Config {
     /// Whether applets and scripts may list chats and answer.
     #[serde(default)]
     pub applets: bool,
+    /// Whether closing the window quits, instead of leaving the app in the tray.
+    #[serde(default)]
+    pub quit_on_close: bool,
+    /// What the desktop last answered. Only for a sandbox, which can't look for itself.
+    #[serde(default)]
+    pub start_at_login: bool,
 }
 
 impl Config {
