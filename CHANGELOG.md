@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.1.6] - 2026-12-31
 
 - Settings, in the menu above the list of chats: light or dark colors whatever the desktop has, whether closing the window quits or leaves Klatch in the tray, and starting when you log in. "Allow Applets" has moved there.
 - Outside Plasma, Klatch follows the desktop's dark mode, and its icons stay visible in it.
