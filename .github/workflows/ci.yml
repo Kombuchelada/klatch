@@ -36,7 +36,8 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates curl g++ git libgl-dev \
-            qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools
+            libkf6colorscheme-dev libkf6iconthemes-dev qt6-base-dev qt6-declarative-dev \
+            qt6-declarative-dev-tools
       - uses: actions/checkout@v7
       - name: Install Rust ${{ env.RUST_TOOLCHAIN }}
         run: |

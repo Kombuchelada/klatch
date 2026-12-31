@@ -1288,6 +1288,7 @@ name = "klatch-core"
 version = "0.1.4"
 dependencies = [
  "anyhow",
+ "ashpd",
  "base64 0.23.1",
  "chrono",
  "directories",

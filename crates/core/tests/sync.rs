@@ -20,29 +20,46 @@ const ANA: &str = "+15550100001";
 struct App {
     engine: Handle,
     events: Receiver<UiEvent>,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 impl App {
     fn sign_in(server: &Server, password: &str) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = Paths {
-            config: dir.path().join("config.toml"),
-            database: dir.path().join("messages.db"),
-            cache: dir.path().to_owned(),
-        };
-        let (tx, events) = channel();
-        let engine = spawn(paths, move |e| _ = tx.send(e));
-        engine.send(Command::SignIn {
+        let app = Self::open(tempfile::tempdir().unwrap());
+        app.engine.send(Command::SignIn {
             server: server.url.clone(),
             password: password.into(),
             remember: false,
         });
+        app
+    }
+
+    fn open(dir: tempfile::TempDir) -> Self {
+        let paths = Paths {
+            config: dir.path().join("config.toml"),
+            database: dir.path().join("messages.db"),
+            cache: dir.path().to_owned(),
+            autostart: dir.path().join("autostart/klatch.desktop"),
+        };
+        let (tx, events) = channel();
         Self {
-            engine,
+            engine: spawn(paths, move |e| _ = tx.send(e)),
             events,
-            _dir: dir,
+            dir,
         }
+    }
+
+    /// Another start of the app, with this one's settings.
+    fn next_start(&self) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(
+            self.dir.path().join("config.toml"),
+            dir.path().join("config.toml"),
+        )
+        .unwrap();
+        let next = Self::open(dir);
+        next.engine.send(Command::Start);
+        next
     }
 
     fn wait<T>(&self, what: &str, mut pick: impl FnMut(UiEvent) -> Option<T>) -> T {
@@ -453,21 +470,7 @@ async fn applets_reach_friends_only_and_only_while_allowed() {
     });
 
     // Still allowed the next time the app starts.
-    let (tx, events) = channel();
-    let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("config.toml");
-    std::fs::copy(app._dir.path().join("config.toml"), &config).unwrap();
-    let paths = Paths {
-        config,
-        database: dir.path().join("messages.db"),
-        cache: dir.path().to_owned(),
-    };
-    let next = App {
-        engine: spawn(paths, move |e| _ = tx.send(e)),
-        events,
-        _dir: dir,
-    };
-    next.engine.send(Command::Start);
+    let next = app.next_start();
     next.wait("applets allowed again", |e| match e {
         UiEvent::Applets(chats) => chats,
         _ => None,
@@ -485,6 +488,40 @@ async fn applets_reach_friends_only_and_only_while_allowed() {
     });
     eventually("the last message", || sent().len() > 1).await;
     assert_eq!(sent(), ["hi", "bye"]);
+}
+
+#[test]
+fn settings_last_and_follow_the_desktops_own() {
+    let app = App::open(tempfile::tempdir().unwrap());
+    let entry = app.dir.path().join("autostart/klatch.desktop");
+    // Whether closing quits, and whether the app starts at login.
+    let told = |app: &App, expected: (bool, bool)| {
+        app.wait(&format!("settings told {expected:?}"), |e| match e {
+            UiEvent::Settings(s) => ((s.quit_on_close, s.start_at_login) == expected).then_some(()),
+            _ => None,
+        });
+    };
+    app.engine.send(Command::Start);
+    told(&app, (false, false));
+
+    // One doesn't undo another.
+    app.engine.send(Command::QuitOnClose(true));
+    app.engine.send(Command::AllowApplets(true));
+    app.engine.send(Command::StartAtLogin(true));
+    told(&app, (true, true));
+    let text = std::fs::read_to_string(&entry).unwrap();
+    assert!(text.contains("\" --background\n"), "{text}");
+    told(&app.next_start(), (true, false));
+
+    // Turned off in the desktop's settings, which leave the file where it is.
+    std::fs::write(&entry, format!("{text}Hidden=true\n")).unwrap();
+    app.engine.send(Command::Start);
+    told(&app, (true, false));
+    app.engine.send(Command::StartAtLogin(true));
+    told(&app, (true, true));
+    app.engine.send(Command::StartAtLogin(false));
+    told(&app, (true, false));
+    assert!(!entry.exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -658,7 +695,7 @@ async fn messages_can_be_deleted_bookmarked_and_forwarded_here() {
         (open.as_str(), text.as_str()),
         (other, "cabin rental\ncabin secret")
     );
-    assert!(files[0].ends_with("Cabin.pdf") && files[0].starts_with(app._dir.path()));
+    assert!(files[0].ends_with("Cabin.pdf") && files[0].starts_with(app.dir.path()));
     assert_eq!(std::fs::read(&files[0]).unwrap(), b"%PDF-1.4");
     assert!(server.sent().is_empty());
 }

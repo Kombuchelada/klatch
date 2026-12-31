@@ -4,8 +4,8 @@ Klatch has a small D-Bus interface, so that an applet for any desktop, or a scri
 chats, open them and answer. Klatch does the rest: the connection, the password, the history and
 the sending. An applet needs no Klatch code and can be written in any language.
 
-It is off until the user turns on **Allow Applets** in Klatch's menu, at the top of the list of
-chats. Ask your users to do that.
+It is off until the user turns on **Allow Applets** in Klatch's settings, which are in the
+menu above the list of chats. Ask your users to do that.
 
 ## Try it without a Mac
 

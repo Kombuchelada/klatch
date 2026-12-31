@@ -29,7 +29,7 @@ on the inside. A *klatch* is what you have over coffee: an informal chat.
 ## What it does
 
 - **Fits in.** Your colors, fonts, icons and dark mode, a tray icon, and Plasma's own
-  notifications and wallet.
+  notifications and wallet. Or keep Klatch light or dark whatever the desktop does.
 - **Finds everything.** Search goes through every message you have, not only the recent ones, and
   opens the conversation at the one you pick.
 - **Select text like anywhere else.** Drag over a message. Right-click to copy, forward, bookmark,
@@ -125,7 +125,7 @@ small D-Bus interface lists recent chats, says when something changes, opens a c
 answer. Your applet needs no Klatch code, no password and no connection of its own, and can be
 written in any language.
 
-1. Start Klatch and turn on **Allow Applets** in its menu. It's off by default, because any program
+1. Start Klatch and turn on **Allow Applets** in its settings. It's off by default, because any program
    you run can then read those chats and reply as you.
 2. Ask for the three most recent chats:
 
@@ -153,13 +153,14 @@ Klatch is new. How far each part has been checked:
 | Applets | The example and every call work with the demo. **Nobody has made an applet yet** |
 | Debian 13, Ubuntu 26.04, Fedora, Arch | Every build is installed on each, and signs in to the stand-in server |
 | Plasma 6 on Wayland | Where it's developed |
-| Flatpak | Signs in and syncs from its sandbox. **Its tray icon, notifications and saved password haven't been tried on a real desktop** |
+| Flatpak | Signs in and syncs from its sandbox. **Its tray icon, notifications, saved password and starting at login haven't been tried on a real desktop** |
 | 64-bit ARM, and desktops other than Plasma | **Nobody has used it there yet** |
 
 ## Good to know
 
 - **Closing the window leaves it in the tray**, so notifications keep coming. Quit with
-  <kbd>Ctrl</kbd>+<kbd>Q</kbd> or from the tray.
+  <kbd>Ctrl</kbd>+<kbd>Q</kbd> or from the tray. If you'd rather have closing quit, or Klatch start
+  when you log in, that's under Settings in the menu above the list of chats.
 - **It connects to your server and nothing else.** There is no account, no telemetry and no update
   check.
 - **Your messages are copied to your computer**, into `~/.local/share/klatch`, which only you can
@@ -182,7 +183,8 @@ The window never waits: one engine owns the database on a thread of its own, and
 finished rows. All of Klatch's own code is safe Rust, but for the bridge to Qt.
 
 ```sh
-sudo apt install qt6-declarative-dev qml6-module-org-kde-kirigamiaddons-components \
+sudo apt install qt6-declarative-dev libkf6colorscheme-dev libkf6iconthemes-dev \
+    qml6-module-org-kde-kirigamiaddons-components \
     qml6-module-org-kde-kirigamiaddons-delegates qml6-module-org-kde-notifications \
     qml6-module-org-kde-kwindowsystem qml6-module-org-kde-desktop qml6-module-qtquick-dialogs
 

@@ -32,6 +32,14 @@ pub mod qobject {
         #[Self = "QGuiApplication"]
         #[cxx_name = "setQuitOnLastWindowClosed"]
         fn set_quit_on_last_window_closed(quit: bool);
+
+        include!("klatch/src/colors.h");
+        #[cxx_name = "colorIcons"]
+        fn color_icons();
+        #[cxx_name = "chosenColors"]
+        fn chosen_colors() -> QString;
+        #[cxx_name = "chooseColors"]
+        fn choose_colors(scheme: &QString);
     }
 
     extern "RustQt" {
@@ -75,6 +83,11 @@ pub mod qobject {
         #[qproperty(bool, typing)]
         /// Whether applets and scripts may list chats and answer.
         #[qproperty(bool, applets)]
+        /// The id of the chosen color scheme, or empty for the desktop's colors.
+        #[qproperty(QString, colors)]
+        /// Whether closing the window quits even if there is a tray.
+        #[qproperty(bool, quit_on_close, cxx_name = "quitOnClose")]
+        #[qproperty(bool, start_at_login, cxx_name = "startAtLogin")]
         type Backend = super::BackendRust;
 
         #[qsignal]
@@ -212,6 +225,16 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "allowApplets"]
         fn allow_applets(&self, on: bool);
+        #[qinvokable]
+        #[cxx_name = "chooseColors"]
+        fn choose_colors(self: Pin<&mut Self>, scheme: &QString);
+        #[qinvokable]
+        #[cxx_name = "chooseQuitOnClose"]
+        fn choose_quit_on_close(&self, on: bool);
+        /// `startAtLogin` follows once the desktop has agreed.
+        #[qinvokable]
+        #[cxx_name = "chooseStartAtLogin"]
+        fn choose_start_at_login(&self, on: bool);
     }
 
     impl cxx_qt::Threading for Backend {}
@@ -244,6 +267,9 @@ pub struct BackendRust {
     people: QString,
     typing: bool,
     applets: bool,
+    colors: QString,
+    quit_on_close: bool,
+    start_at_login: bool,
 }
 
 fn send(command: Command) {
@@ -269,6 +295,7 @@ fn phase_name(phase: Phase) -> &'static str {
 
 impl qobject::Backend {
     fn start(mut self: Pin<&mut Self>) {
+        self.as_mut().set_colors(qobject::chosen_colors());
         let thread = self.qt_thread();
         hub::listen(move |event| {
             // Queueing only fails once the window is gone.
@@ -376,6 +403,13 @@ impl qobject::Backend {
                 UiEvent::Applets(chats) => {
                     let on = chats.is_some();
                     thread.queue(move |this| this.set_applets(on))
+                }
+                UiEvent::Settings(s) => {
+                    let s = *s;
+                    thread.queue(move |mut this| {
+                        this.as_mut().set_quit_on_close(s.quit_on_close);
+                        this.as_mut().set_start_at_login(s.start_at_login);
+                    })
                 }
                 UiEvent::Chats(_) | UiEvent::Recipients(..) => Ok(()),
             };
@@ -594,6 +628,19 @@ impl qobject::Backend {
 
     fn allow_applets(&self, on: bool) {
         send(Command::AllowApplets(on));
+    }
+
+    fn choose_colors(self: Pin<&mut Self>, scheme: &QString) {
+        qobject::choose_colors(scheme);
+        self.set_colors(qobject::chosen_colors());
+    }
+
+    fn choose_quit_on_close(&self, on: bool) {
+        send(Command::QuitOnClose(on));
+    }
+
+    fn choose_start_at_login(&self, on: bool) {
+        send(Command::StartAtLogin(on));
     }
 
     fn set_active(&self, active: bool) {

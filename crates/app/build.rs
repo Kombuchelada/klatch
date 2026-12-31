@@ -14,10 +14,15 @@ fn main() {
         "qml/Notifier.qml",
         "qml/RecipientDialog.qml",
         "qml/SelectionBar.qml",
+        "qml/SettingsDialog.qml",
         "qml/SignInDialog.qml",
         "qml/SoundPlayer.qml",
         "qml/VoiceMessages.qml",
     ]))
     .files(["src/backend.rs", "src/row_model.rs"])
+    .include_dir("/usr/include/KF6/KColorScheme")
+    .include_dir("/usr/include/KF6/KIconThemes")
     .build();
+    println!("cargo::rustc-link-lib=KF6ColorScheme");
+    println!("cargo::rustc-link-lib=KF6IconThemes");
 }

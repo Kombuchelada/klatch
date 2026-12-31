@@ -7,6 +7,7 @@ pub mod codes;
 pub mod config;
 pub mod diff;
 pub mod engine;
+pub mod login;
 pub mod rows;
 pub mod socket;
 pub mod store;

@@ -10,7 +10,8 @@ FROM debian:13 AS build
 ARG RUST_TOOLCHAIN
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates curl g++ libgl-dev qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools \
+        ca-certificates curl g++ libgl-dev libkf6colorscheme-dev libkf6iconthemes-dev \
+        qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools \
     && rm -rf /var/lib/apt/lists/*
 RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
     | sh -s -- -y --profile minimal --default-toolchain "$RUST_TOOLCHAIN"

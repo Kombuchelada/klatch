@@ -43,7 +43,7 @@ class Applet:
         if not self.klatch.get_name_owner():
             print("Klatch isn't running", flush=True)
         elif not self.klatch.get_cached_property("Enabled").unpack():
-            print("Turn on “Allow Applets” in Klatch's menu", flush=True)
+            print("Turn on “Allow Applets” in Klatch's settings", flush=True)
         else:
             self.klatch.call(
                 "List", GLib.Variant("(u)", (10,)), Gio.DBusCallFlags.NONE, -1, None, self.show

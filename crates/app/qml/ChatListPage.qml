@@ -11,6 +11,7 @@ Kirigami.ScrollablePage {
     /// `message` is empty, or the message to open the chat at.
     signal chosen(string guid, string message)
     signal newMessage
+    signal settingsRequested
     signal quitRequested
 
     property string searchText
@@ -169,14 +170,9 @@ Kirigami.ScrollablePage {
             QQC2.Menu {
                 id: appMenu
                 QQC2.MenuItem {
-                    text: "Allow Applets"
-                    checkable: true
-                    checked: Backend.applets
-                    onTriggered: {
-                        Backend.allowApplets(checked);
-                        if (checked)
-                            applicationWindow().showPassiveNotification("Applets and scripts can now read your chats and reply as you.", "long");
-                    }
+                    text: "Settings…"
+                    icon.name: "configure-symbolic"
+                    onTriggered: page.settingsRequested()
                 }
                 QQC2.MenuSeparator {}
                 QQC2.MenuItem {
